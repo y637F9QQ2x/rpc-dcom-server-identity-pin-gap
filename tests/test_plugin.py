@@ -1,0 +1,151 @@
+"""Tests for the plugin commands and option reading (driven through the fake API)."""
+
+from __future__ import annotations
+
+import json
+
+import binaryninja
+
+from rpc_dcom_server_identity_pin_gap import plugin
+
+GAP = {
+    "module": "appxdeploymentclient.dll",
+    "sites": [{"site": "0x1200", "callee": "RpcBindingFromStringBinding", "function": "DeployPackage",
+               "set_auth_info": False, "authn_level": "RPC_C_AUTHN_LEVEL_NONE",
+               "privileged_sink": "NdrClientCall", "reaches_privileged": True}],
+}
+
+
+def _write(tmp_path, data):
+    path = tmp_path / "mod.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+def test_analyze_file_shows_report(tmp_path):
+    binaryninja.queue_response("open", _write(tmp_path, GAP))
+    task = plugin.cmd_analyze_file(binaryninja.BinaryView())
+    assert task.finished and task.result["gap_sites"] == [0]
+    assert any("pin gap" in text for _lvl, text, _log in binaryninja.LOG)
+
+
+def test_analyze_file_cancelled_returns_none():
+    assert plugin.cmd_analyze_file(binaryninja.BinaryView()) is None
+
+
+def test_analyze_file_runs_in_a_cancellable_background_task(tmp_path):
+    binaryninja.queue_response("open", _write(tmp_path, GAP))
+    task = plugin.cmd_analyze_file(binaryninja.BinaryView())
+    assert isinstance(task, binaryninja.BackgroundTaskThread) and task.can_cancel is True
+
+
+def test_analyze_file_bad_json_is_handled(tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text("{not json", encoding="utf-8")
+    binaryninja.queue_response("open", str(path))
+    task = plugin.cmd_analyze_file(binaryninja.BinaryView())
+    assert task is not None and task.result is None
+    assert any(level == "error" for level, _text, _log in binaryninja.LOG)
+
+
+def test_analyze_metadata(tmp_path):
+    bv = binaryninja.BinaryView()
+    bv.store_metadata(plugin.adapter.METADATA_KEY, GAP)
+    task = plugin.cmd_analyze_metadata(bv)
+    assert task.result["gap_sites"] == [0]
+
+
+def test_analyze_metadata_missing():
+    assert plugin.cmd_analyze_metadata(binaryninja.BinaryView()) is None
+    assert any(level == "warn" for level, _text, _log in binaryninja.LOG)
+
+
+def test_export_json_writes_file(tmp_path):
+    binaryninja.queue_response("open", _write(tmp_path, GAP))
+    out = tmp_path / "report.json"
+    binaryninja.queue_response("save", str(out))
+    task = plugin.cmd_export_json(binaryninja.BinaryView())
+    assert task.written == str(out)
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert written["gap_sites"] == [0]
+
+
+def test_export_json_logs_report_warnings(tmp_path, monkeypatch):
+    from rpc_dcom_server_identity_pin_gap.core.model import Report
+
+    warned = Report(module="m", rows=(), warnings=("input lists at least 70000 sites; only the first 65536 "
+                                                   "were analyzed",), truncated=True, sites_seen=70000)
+    monkeypatch.setattr(plugin, "analyze_module", lambda data: warned)
+    binaryninja.queue_response("open", _write(tmp_path, {"sites": []}))
+    out = tmp_path / "trunc.json"
+    binaryninja.queue_response("save", str(out))
+    task = plugin.cmd_export_json(binaryninja.BinaryView())
+    assert task.written == str(out)
+    # The dropped-sites warning is logged at warn level on the export path, not only in the file.
+    assert any(level == "warn" and "at least" in text for level, text, _log in binaryninja.LOG)
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert written["truncated"] is True and any("at least" in w for w in written["warnings"])
+
+
+def test_export_json_cancel_source():
+    assert plugin.cmd_export_json(binaryninja.BinaryView()) is None
+
+
+def test_export_json_cancel_destination(tmp_path):
+    binaryninja.queue_response("open", _write(tmp_path, GAP))
+    assert plugin.cmd_export_json(binaryninja.BinaryView()) is None
+
+
+def test_report_shows_markdown_in_ui(tmp_path):
+    binaryninja.UI_ENABLED = True
+    bv = binaryninja.BinaryView("target.dll")
+    binaryninja.queue_response("open", _write(tmp_path, GAP))
+    plugin.cmd_analyze_file(bv)
+    assert bv.reports and "RpcBindingFromStringBinding" in bv.reports[0][1]
+    assert bv.reports[0][0] == "Server Identity Pin Gap: target.dll"
+
+
+def test_report_without_show_setting_uses_message(tmp_path):
+    plugin.register()
+    binaryninja.Settings().set_bool("rpc_dcom_server_identity_pin_gap.showReport", False)
+    binaryninja.UI_ENABLED = True
+    binaryninja.queue_response("open", _write(tmp_path, GAP))
+    plugin.cmd_analyze_file(binaryninja.BinaryView())
+    assert binaryninja.MESSAGES  # a summary message box, not a report window
+
+
+def test_report_task_honors_cancellation():
+    task = plugin._ReportTask(binaryninja.BinaryView(), lambda: {"sites": []}, plugin.Options())
+    task.cancel()
+    task.start()
+    assert task.result is None
+    assert any(level == "warn" and "cancelled" in text for level, text, _log in binaryninja.LOG)
+
+
+def test_options_from_settings_defaults():
+    options = plugin.Options.from_settings()
+    assert options == plugin.Options(show_report=True, include_pinned=False)
+
+
+def test_options_from_settings_reads_values():
+    plugin.register()
+    settings = binaryninja.Settings()
+    settings.set_bool("rpc_dcom_server_identity_pin_gap.includePinnedSites", True)
+    options = plugin.Options.from_settings()
+    assert options.include_pinned
+
+
+def test_options_from_settings_survives_backend_failure():
+    binaryninja.Settings.fail_reads = True
+    plugin.register()
+    assert plugin.Options.from_settings() == plugin.Options()
+
+
+def test_title_for_handles_missing_file():
+    class Broken:
+        @property
+        def file(self):
+            raise RuntimeError("no file")
+
+    assert plugin._title_for(Broken()) == "Server Identity Pin Gap"
+    assert plugin._title_for(binaryninja.BinaryView("a/b/c.bin")) == "Server Identity Pin Gap: c.bin"

@@ -1,0 +1,30 @@
+{
+  "pluginmetadataversion": 2,
+  "name": "Server Identity Pin Gap",
+  "type": [
+    "helper"
+  ],
+  "api": [
+    "python3"
+  ],
+  "description": "Per-call-site RPC/DCOM client server-identity pin-gap verdict",
+  "longdescription": "Reads the structured RPC/DCOM client analysis the research workflow exports from Binary Ninja (per call site: the binding or unmarshal callee, the backward-slice of the authentication-info and RPC_SECURITY_QOS arguments, and the reach and guard-dominance facts) and emits a per-call-site server-identity pin-gap verdict. It composes facts the caller supplies; it parses no bytes and sends no RPC.\n\n## Features\n\n- Inventories client binding and unmarshal sites (RpcBindingFromStringBinding, RpcStringBindingCompose, CoUnmarshalInterface, CoGetInstanceFromIStorage, CoGetObject) and ignores ordinary in-process calls.\n- Classifies the server-identity pin from the auth-info/QOS slice: the requested authentication level and whether the QOS names the expected server (RequiredServerSid or SPN), encoding the Microsoft default and runtime-upgrade semantics so a low requested level alone is not over-reported.\n- Checks whether the pin, when present, dominates the privileged call or returned-handle use, and whether the unpinned path reaches a privileged sink at all.\n- Emits one named verdict per site (pin-gap, likely-pin-gap, weak-pin, unresolved, pinned, no-sink, not-applicable) with a score and the reasons.\n- Detection only: it names a missing check and emits no exploit, coercion request or connection.\n\n## Usage\n\nUse the commands in `Plugins > Server Identity Pin Gap`: Analyze Module for Server-Identity Pin Gaps... (load an exported analysis JSON and show the report), Analyze Server-Identity Pin Gaps from View Metadata, and Export Server-Identity Pin Gap Report... (write the full report as JSON). Settings are under `Settings > Server Identity Pin Gap`.",
+  "license": {
+    "name": "MIT",
+    "text": "MIT License\n\nCopyright (c) 2026 Kazuma Matsumoto\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "platforms": [
+    "Darwin",
+    "Linux",
+    "Windows"
+  ],
+  "installinstructions": {
+    "Darwin": "Install via the Extension Manager (Plugins > Manage Extensions).",
+    "Linux": "Install via the Extension Manager (Plugins > Manage Extensions).",
+    "Windows": "Install via the Extension Manager (Plugins > Manage Extensions)."
+  },
+  "dependencies": {},
+  "version": "1.0.0",
+  "author": "Kazuma Matsumoto",
+  "minimumbinaryninjaversion": 10601
+}
