@@ -75,7 +75,7 @@ def test_export_json_logs_report_warnings(tmp_path, monkeypatch):
 
     warned = Report(module="m", rows=(), warnings=("input lists at least 70000 sites; only the first 65536 "
                                                    "were analyzed",), truncated=True, sites_seen=70000)
-    monkeypatch.setattr(plugin, "analyze_module", lambda data: warned)
+    monkeypatch.setattr(plugin, "analyze_module", lambda data, **_hooks: warned)
     binaryninja.queue_response("open", _write(tmp_path, {"sites": []}))
     out = tmp_path / "trunc.json"
     binaryninja.queue_response("save", str(out))
@@ -149,3 +149,53 @@ def test_title_for_handles_missing_file():
 
     assert plugin._title_for(Broken()) == "Server Identity Pin Gap"
     assert plugin._title_for(binaryninja.BinaryView("a/b/c.bin")) == "Server Identity Pin Gap: c.bin"
+
+
+def test_report_task_cancel_during_analysis_stops_without_result():
+    sites = [{"callee": "RpcBindingFromStringBinding", "set_auth_info": False} for _ in range(1000)]
+    task = plugin._ReportTask(binaryninja.BinaryView(), lambda: {"sites": sites}, plugin.Options())
+    calls = []
+
+    def progress(done, total):
+        calls.append((done, total))
+        if done >= 256:
+            task.cancel()  # the user presses Cancel while the core loop runs
+
+    task._on_progress = progress
+    task.start()
+    assert task.result is None
+    assert calls and calls[-1][0] == 256
+    assert any(level == "warn" and "cancelled" in text for level, text, _log in binaryninja.LOG)
+
+
+def test_report_task_updates_progress_text_during_analysis():
+    sites = [{"callee": "RpcBindingFromStringBinding", "set_auth_info": False} for _ in range(3)]
+    task = plugin._ReportTask(binaryninja.BinaryView(), lambda: {"sites": sites}, plugin.Options(show_report=False))
+    texts = []
+    original = task._on_progress
+
+    def spy(done, total):
+        original(done, total)
+        texts.append(task.progress)
+
+    task._on_progress = spy
+    task.start()
+    assert task.result is not None
+    assert "(3 of 3)" in texts[-1]
+
+
+def test_report_task_cancel_while_rendering_shows_no_report(tmp_path, monkeypatch):
+    binaryninja.UI_ENABLED = True
+    bv = binaryninja.BinaryView("target.dll")
+    task = plugin._ReportTask(bv, lambda: GAP, plugin.Options())
+    real_markdown = plugin.markdown_report
+
+    def markdown_then_cancel(*args, **kwargs):
+        text = real_markdown(*args, **kwargs)
+        task.cancel()
+        return text
+
+    monkeypatch.setattr(plugin, "markdown_report", markdown_then_cancel)
+    task.start()
+    assert not bv.reports
+    assert any(level == "warn" and "cancelled while rendering" in text for level, text, _log in binaryninja.LOG)

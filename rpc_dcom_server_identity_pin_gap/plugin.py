@@ -132,6 +132,9 @@ class _ReportTask(binaryninja.BackgroundTaskThread):
     def _cancelled(self) -> bool:
         return bool(self.cancelled)
 
+    def _on_progress(self, done: int, total: int) -> None:
+        self.progress = f"{TITLE}: analyzing call sites ({done} of {total})"
+
     def run(self) -> None:
         try:
             self._run()
@@ -149,7 +152,7 @@ class _ReportTask(binaryninja.BackgroundTaskThread):
             adapter.log("warn", f"{TITLE}: cancelled before analysis")
             return
         self.progress = f"{TITLE}: analyzing call sites"
-        report = analyze_module(data)
+        report = analyze_module(data, should_cancel=self._cancelled, on_progress=self._on_progress)
         if self._cancelled():
             adapter.log("warn", f"{TITLE}: cancelled after analysis")
             return
@@ -170,9 +173,16 @@ class _ReportTask(binaryninja.BackgroundTaskThread):
             adapter.show_message(TITLE, f"Wrote {len(report.gaps)} server-identity pin gap(s) to {self.destination}.")
         elif self.options.show_report:
             title = _title_for(self.bv)
-            adapter.show_report(self.bv, title,
-                                markdown_report(report, title, include_pinned=self.options.include_pinned),
-                                plaintext_report(report, title, include_pinned=self.options.include_pinned))
+            self.progress = f"{TITLE}: rendering the report"
+            markdown = markdown_report(report, title, include_pinned=self.options.include_pinned)
+            if self._cancelled():
+                adapter.log("warn", f"{TITLE}: cancelled while rendering the report")
+                return
+            plaintext = plaintext_report(report, title, include_pinned=self.options.include_pinned)
+            if self._cancelled():
+                adapter.log("warn", f"{TITLE}: cancelled while rendering the report")
+                return
+            adapter.show_report(self.bv, title, markdown, plaintext)
         else:
             adapter.show_message(TITLE, summary)
 

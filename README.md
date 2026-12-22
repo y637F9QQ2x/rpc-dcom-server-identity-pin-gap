@@ -76,7 +76,12 @@ or QOS fields are supplied at all the site is reported `unresolved` rather than
 guessed. For a DCOM unmarshal, `attacker_reachable: false` marks a trusted or
 in-process source and is reported `not-applicable`; `exporter_pinned: true`
 marks a pinned exporter. A `privileged_sink` name implies `reaches_privileged`
-when the latter is absent.
+when the latter is absent. A recognizable `authn_level` implies `set_auth_info`
+when the latter is absent or `null` (only a SetAuthInfo call sets a level).
+`required_server_sid` may be a flag or the SID string itself (`S-1-...`). A
+tri-state flag (`attacker_reachable`, `reaches_privileged`,
+`pin_dominates_sink`) given as `null` or an unrecognized value such as
+`"unknown"` is treated as absent (unknown), not as `false`.
 
 ## Usage
 
@@ -100,10 +105,10 @@ and the reachable privileged sink.
 | Verdict | Meaning |
 | --- | --- |
 | `pin-gap` | an attacker-reachable binding/unmarshal reaches a privileged sink with no server-identity pin on the dominating path |
-| `likely-pin-gap` | the same, but the reach or the attacker-reachability is unconfirmed |
+| `likely-pin-gap` | the same, but the reach or the attacker-reachability is unconfirmed; also emitted when a pin is present but whether it dominates the privileged call was not supplied |
 | `weak-pin` | the server identity is named, but the channel is below PKT_INTEGRITY or unresolved |
 | `unresolved` | an RPC binding with no auth-info / QOS slice supplied |
-| `pinned` | the server identity is pinned at PKT_INTEGRITY or higher on the dominating path |
+| `pinned` | RPC: the server identity is pinned at PKT_INTEGRITY or higher and dominates the call; DCOM: the exporter/launch identity is pinned and dominates the use |
 | `no-sink` | a binding/unmarshal that reaches no privileged call or returned-handle use |
 | `not-applicable` | the callee is not a client binding/unmarshal, or the unmarshal source is trusted |
 

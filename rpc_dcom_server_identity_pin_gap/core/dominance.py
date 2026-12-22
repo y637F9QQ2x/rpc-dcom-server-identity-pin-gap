@@ -24,7 +24,7 @@ exploit, coercion request or connection.
 from __future__ import annotations
 
 from types import MappingProxyType
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Mapping, Optional, Sequence, Tuple
 
 from .bindsites import classify_callee
 from .coerce import bounded_text, fold_text
@@ -57,7 +57,10 @@ _SCORE = MappingProxyType({
 _AUTH_KEYS = ("set_auth_info", "authn_level", "authn_service", "security_qos",
               "required_server_sid", "server_princ_name", "qos_version")
 
-_NO_SINK_REASON = "the binding reaches no privileged call or returned-handle use; informational only"
+#: How many sites :func:`analyze_module` classifies between cancel / progress polls.
+_POLL_EVERY = 256
+
+_NO_SINK_REASON ="the binding reaches no privileged call or returned-handle use; informational only"
 
 
 def _require_mapping(value: Any, where: str) -> Mapping[str, Any]:
@@ -86,11 +89,51 @@ def _as_bool(value: Any) -> bool:
     return False
 
 
+_TRUE_TOKENS = frozenset({"1", "true", "yes", "y", "on"})
+_FALSE_TOKENS = frozenset({"0", "false", "no", "n", "off"})
+
+
 def _tri(item: Mapping[str, Any], key: str) -> Optional[bool]:
-    """Read a tri-state flag: ``None`` when the key is absent, else a plain bool."""
-    if key not in item:
-        return None
-    return _as_bool(item.get(key))
+    """Read a tri-state flag: ``None`` when unknown, else a plain bool.
+
+    Unknown means the key is absent, its value is ``None`` (JSON ``null``, which
+    is also how :func:`~.report.report_to_dict` exports an unknown tri-state), or
+    a value that is not a recognizable bool, number or true/false token (such as
+    ``"unknown"``, ``""`` or a container). Only a recognized value is a confirmed
+    ``True`` or ``False``.
+    """
+    value = item.get(key)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in _TRUE_TOKENS:
+            return True
+        if token in _FALSE_TOKENS:
+            return False
+    return None
+
+
+def _set_auth_info(item: Mapping[str, Any], level: AuthnLevel) -> bool:
+    """Whether an ``RpcBindingSetAuthInfo(Ex)`` is on the path.
+
+    An explicit value is taken as given. When it is unknown (absent, ``null`` or
+    unrecognized) but a recognizable ``authn_level`` was supplied, a SetAuthInfo
+    call is inferred: the only source of a requested level is such a call.
+    """
+    explicit = _tri(item, "set_auth_info")
+    if explicit is not None:
+        return explicit
+    return level is not AuthnLevel.UNKNOWN
+
+
+def _sid_pinned(value: Any) -> bool:
+    """Whether ``required_server_sid`` names a server SID: a true flag or a SID string (``S-1-...``)."""
+    if isinstance(value, str) and value.strip().upper().startswith("S-1-"):
+        return True
+    return _as_bool(value)
 
 
 def _reach_gate(base: Verdict, reaches: Optional[bool], sink: str, reasons: List[str],
@@ -132,7 +175,7 @@ def _reach_gate(base: Verdict, reaches: Optional[bool], sink: str, reasons: List
     return base
 
 
-def _verdict_rpc(item: Mapping[str, Any], level: AuthnLevel, identity_pinned: bool,
+def _verdict_rpc(set_auth_info: bool, level: AuthnLevel, identity_pinned: bool,
                  reaches: Optional[bool], dominates: Optional[bool], sink: str,
                  auth_known: bool) -> Tuple[Verdict, Tuple[str, ...]]:
     if not auth_known:
@@ -140,7 +183,7 @@ def _verdict_rpc(item: Mapping[str, Any], level: AuthnLevel, identity_pinned: bo
             "no RpcBindingSetAuthInfo / RPC_SECURITY_QOS slice was supplied for this binding; "
             "pin status unresolved",
         )
-    assess = assess_rpc_pin(_as_bool(item.get("set_auth_info")), level, identity_pinned)
+    assess = assess_rpc_pin(set_auth_info, level, identity_pinned)
     reasons = list(assess.reasons)
     if assess.channel is ChannelAuth.NONE:
         base = Verdict.PIN_GAP
@@ -206,7 +249,8 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
 
     level = parse_authn_level(item.get("authn_level"))
     spn = fold_text(item.get("server_princ_name")).strip()
-    identity_pinned = _as_bool(item.get("required_server_sid")) or bool(spn)
+    identity_pinned = _sid_pinned(item.get("required_server_sid")) or bool(spn)
+    set_auth_info = _set_auth_info(item, level)
     attacker_reachable = _tri(item, "attacker_reachable")
     exporter_pinned = _as_bool(item.get("exporter_pinned"))
     dominates = _tri(item, "pin_dominates_sink")
@@ -217,7 +261,8 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
 
     auth_known = kind is BindKind.RPC_BINDING and any(key in item for key in _AUTH_KEYS)
     if kind is BindKind.RPC_BINDING:
-        verdict, reasons = _verdict_rpc(item, level, identity_pinned, reaches, dominates, sink, auth_known)
+        verdict, reasons = _verdict_rpc(set_auth_info, level, identity_pinned, reaches, dominates, sink,
+                                        auth_known)
     elif kind is BindKind.DCOM_UNMARSHAL:
         verdict, reasons = _verdict_dcom(attacker_reachable, exporter_pinned, reaches, dominates, sink)
     else:
@@ -227,7 +272,7 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
     # The channel is a definitive unauthenticated verdict (NONE) only when an auth-info / QOS
     # slice was actually supplied; with no slice the channel is UNKNOWN, matching the UNRESOLVED
     # verdict rather than falsely claiming the binding is unauthenticated.
-    channel = assess_rpc_pin(_as_bool(item.get("set_auth_info")), level, identity_pinned).channel \
+    channel = assess_rpc_pin(set_auth_info, level, identity_pinned).channel \
         if auth_known else ChannelAuth.UNKNOWN
 
     return SiteRow(
@@ -240,7 +285,7 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
         level=level,
         channel=channel,
         identity_pinned=identity_pinned,
-        set_auth_info=_as_bool(item.get("set_auth_info")),
+        set_auth_info=set_auth_info,
         attacker_reachable=attacker_reachable,
         exporter_pinned=exporter_pinned,
         privileged_sink=sink,
@@ -250,7 +295,9 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
     )
 
 
-def analyze_module(data: Any, *, limits: Limits = DEFAULT_LIMITS) -> Report:
+def analyze_module(data: Any, *, limits: Limits = DEFAULT_LIMITS,
+                   should_cancel: Optional[Callable[[], bool]] = None,
+                   on_progress: Optional[Callable[[int, int], None]] = None) -> Report:
     """Analyze one client module's supplied call sites and return its :class:`~.model.Report`.
 
     ``data`` is the structured Binary Ninja analysis: a mapping with an optional
@@ -259,6 +306,12 @@ def analyze_module(data: Any, *, limits: Limits = DEFAULT_LIMITS) -> Report:
     :class:`~.errors.ParseError`; an input larger than ``limits`` is truncated
     and the report records it (``truncated`` and a warning naming "at least" how
     many sites there were), never dropped silently.
+
+    ``should_cancel`` (optional) is polled every :data:`_POLL_EVERY` sites; when
+    it returns true the analysis stops early and the returned report is marked
+    partial (``truncated`` and a "cancelled" warning naming how many sites were
+    analyzed), so the caller can discard it. ``on_progress`` (optional) is
+    called at the same points with ``(sites done, sites to analyze)``.
     """
     mapping = _require_mapping(data, "input")
     module = bounded_text(mapping.get("module") or mapping.get("binary") or mapping.get("name"),
@@ -272,8 +325,18 @@ def analyze_module(data: Any, *, limits: Limits = DEFAULT_LIMITS) -> Report:
         warnings.append(f"input lists at least {total} sites; only the first {limits.max_sites} were analyzed")
 
     rows: List[SiteRow] = []
+    count = len(processed)
     for index, entry in enumerate(processed):
+        if index % _POLL_EVERY == 0:
+            if should_cancel is not None and should_cancel():
+                warnings.append(f"analysis cancelled after {index} of {count} sites; the report is partial")
+                return Report(module=module, rows=tuple(rows), warnings=tuple(warnings), truncated=True,
+                              sites_seen=total)
+            if on_progress is not None:
+                on_progress(index, count)
         item = _require_mapping(entry, f"sites[{index}]")
         rows.append(classify_site(item, index, limits))
+    if on_progress is not None:
+        on_progress(count, count)
 
     return Report(module=module, rows=tuple(rows), warnings=tuple(warnings), truncated=truncated, sites_seen=total)

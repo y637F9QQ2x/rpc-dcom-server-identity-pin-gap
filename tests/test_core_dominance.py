@@ -241,3 +241,154 @@ def test_analyze_module_truncates_and_warns():
     report = analyze_module({"sites": sites}, limits=Limits(max_sites=1))
     assert report.truncated and len(report.rows) == 1 and report.sites_seen == 3
     assert any("at least 3 sites" in w for w in report.warnings)
+
+
+# --- regression: unknown tri-states are not a confirmed False -------------
+
+
+@pytest.mark.parametrize("value", [None, "unknown", "", "  ", [], {}, "maybe"])
+def test_reaches_privileged_unknown_spelling_behaves_like_absent(value):
+    absent = _site(callee=RPC, set_auth_info=False)
+    row = _site(callee=RPC, set_auth_info=False, reaches_privileged=value)
+    assert row.reaches_privileged is None
+    assert row.verdict is absent.verdict is Verdict.LIKELY_PIN_GAP
+
+
+def test_reaches_privileged_null_with_sink_name_still_infers_reach():
+    row = _site(callee=RPC, set_auth_info=False, reaches_privileged=None, privileged_sink="NtCreateFile")
+    assert row.reaches_privileged is True and row.verdict is Verdict.PIN_GAP
+
+
+@pytest.mark.parametrize("value", [None, "unknown"])
+def test_attacker_reachable_null_is_unknown_not_not_applicable(value):
+    row = _site(callee=DCOM, attacker_reachable=value, exporter_pinned=False, reaches_privileged=True)
+    assert row.attacker_reachable is None
+    assert row.verdict is Verdict.LIKELY_PIN_GAP
+
+
+@pytest.mark.parametrize("value", [None, "unknown"])
+def test_pin_dominates_sink_null_is_unknown_not_hard_gap(value):
+    row = _site(callee=RPC, set_auth_info=True, authn_level="pkt_privacy", required_server_sid=True,
+                pin_dominates_sink=value, reaches_privileged=True)
+    assert row.pin_dominates_sink is None
+    assert row.verdict is Verdict.LIKELY_PIN_GAP
+
+
+@pytest.mark.parametrize("value,expected", [
+    (True, True), ("true", True), ("Yes", True), (1, True),
+    (False, False), ("false", False), ("no", False), ("off", False), ("0", False), (0, False),
+])
+def test_tri_state_recognized_values_are_confirmed(value, expected):
+    row = _site(callee=RPC, set_auth_info=False, reaches_privileged=value)
+    assert row.reaches_privileged is expected
+
+
+def test_exported_report_round_trip_keeps_unknown_tri_states():
+    # report_to_dict exports unknown tri-states as null; feeding them back must not hide a gap.
+    from rpc_dcom_server_identity_pin_gap.core.report import report_to_dict
+
+    first = analyze_module({"sites": [{"callee": DCOM, "exporter_pinned": False}]})
+    exported = report_to_dict(first)["rows"][0]
+    assert exported["attacker_reachable"] is None and exported["reaches_privileged"] is None
+    again = classify_site({"callee": DCOM, "exporter_pinned": False,
+                           "attacker_reachable": exported["attacker_reachable"],
+                           "reaches_privileged": exported["reaches_privileged"],
+                           "pin_dominates_sink": exported["pin_dominates_sink"]}, 0)
+    assert again.verdict is first.rows[0].verdict is Verdict.LIKELY_PIN_GAP
+
+
+# --- regression: an authn_level implies SetAuthInfo -----------------------
+
+
+def test_authn_level_without_set_auth_info_infers_set_auth_info():
+    row = _site(callee=RPC, authn_level="pkt_privacy", required_server_sid=True,
+                pin_dominates_sink=True, reaches_privileged=True)
+    assert row.set_auth_info is True
+    assert row.channel is ChannelAuth.STRONG
+    assert row.verdict is Verdict.PINNED
+    assert not any("no RpcBindingSetAuthInfo on the path" in r for r in row.reasons)
+
+
+def test_authn_level_with_null_set_auth_info_infers_set_auth_info():
+    row = _site(callee=RPC, set_auth_info=None, authn_level="connect", required_server_sid=True,
+                reaches_privileged=True)
+    assert row.set_auth_info is True and row.verdict is Verdict.WEAK_PIN
+
+
+def test_explicit_set_auth_info_false_is_kept_even_with_a_level():
+    row = _site(callee=RPC, set_auth_info=False, authn_level="pkt_privacy", required_server_sid=True,
+                pin_dominates_sink=True, reaches_privileged=True)
+    assert row.set_auth_info is False and row.channel is ChannelAuth.NONE
+    assert row.verdict is Verdict.PIN_GAP
+
+
+def test_no_level_and_no_set_auth_info_stays_unauthenticated():
+    row = _site(callee=RPC, required_server_sid=True, pin_dominates_sink=True, reaches_privileged=True)
+    assert row.set_auth_info is False and row.channel is ChannelAuth.NONE
+    assert row.verdict is Verdict.PIN_GAP
+
+
+def test_unparseable_level_does_not_infer_set_auth_info():
+    row = _site(callee=RPC, authn_level="bogus", required_server_sid=True, reaches_privileged=True)
+    assert row.set_auth_info is False and row.channel is ChannelAuth.NONE
+
+
+# --- regression: required_server_sid as a SID string ----------------------
+
+
+@pytest.mark.parametrize("sid", ["S-1-5-18", "s-1-5-80-1234", "  S-1-5-32-544  "])
+def test_required_server_sid_string_is_a_pin(sid):
+    row = _site(callee=RPC, set_auth_info=True, authn_level="pkt_integrity", required_server_sid=sid,
+                pin_dominates_sink=True, reaches_privileged=True)
+    assert row.identity_pinned is True and row.verdict is Verdict.PINNED
+
+
+@pytest.mark.parametrize("value", ["", "false", "no", False, 0, None, "S-2-5", "not a sid"])
+def test_required_server_sid_non_sid_values_are_not_a_pin(value):
+    row = _site(callee=RPC, set_auth_info=True, authn_level="pkt_integrity", required_server_sid=value,
+                pin_dominates_sink=True, reaches_privileged=True)
+    assert row.identity_pinned is False and row.verdict is Verdict.PIN_GAP
+
+
+def test_required_server_sid_true_flag_still_a_pin():
+    row = _site(callee=RPC, set_auth_info=True, authn_level="pkt_integrity", required_server_sid="true",
+                pin_dominates_sink=True, reaches_privileged=True)
+    assert row.identity_pinned is True
+
+
+# --- regression: cancel and progress hooks --------------------------------
+
+
+def test_analyze_module_reports_progress():
+    from rpc_dcom_server_identity_pin_gap.core.dominance import _POLL_EVERY
+
+    sites = [{"callee": RPC, "set_auth_info": False} for _ in range(_POLL_EVERY * 2 + 3)]
+    seen = []
+    report = analyze_module({"sites": sites}, on_progress=lambda done, total: seen.append((done, total)))
+    total = len(sites)
+    assert len(report.rows) == total
+    assert seen[0] == (0, total) and seen[-1] == (total, total)
+    assert (_POLL_EVERY, total) in seen and (_POLL_EVERY * 2, total) in seen
+
+
+def test_analyze_module_cancel_stops_mid_analysis():
+    from rpc_dcom_server_identity_pin_gap.core.dominance import _POLL_EVERY
+
+    sites = [{"callee": RPC, "set_auth_info": False} for _ in range(_POLL_EVERY * 4)]
+    polls = []
+
+    def should_cancel():
+        polls.append(1)
+        return len(polls) >= 2  # cancel at the second poll, after the first batch
+
+    report = analyze_module({"sites": sites}, should_cancel=should_cancel)
+    assert len(polls) == 2
+    # A cancelled run is never passed off as complete: it is marked partial with a warning.
+    assert len(report.rows) == _POLL_EVERY and report.truncated and report.sites_seen == len(sites)
+    assert any(f"cancelled after {_POLL_EVERY} of {len(sites)}" in w for w in report.warnings)
+
+
+def test_analyze_module_cancel_hook_false_runs_to_completion():
+    sites = [{"callee": RPC, "set_auth_info": False} for _ in range(5)]
+    report = analyze_module({"sites": sites}, should_cancel=lambda: False)
+    assert len(report.rows) == 5

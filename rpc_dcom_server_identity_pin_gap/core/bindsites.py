@@ -37,7 +37,8 @@ BIND_KINDS: Mapping[str, BindKind] = MappingProxyType({
     "cogetinstancefromfile": BindKind.DCOM_UNMARSHAL,
     "cogetobject": BindKind.DCOM_UNMARSHAL,
     "cogetinterfaceandreleasestream": BindKind.DCOM_UNMARSHAL,
-    "comarshalinterthreadinterfaceinstream": BindKind.DCOM_UNMARSHAL,
+    # CoMarshalInterThreadInterfaceInStream is deliberately absent: it marshals a local
+    # interface into a stream (the marshal side), so it is OTHER, not a wire trust boundary.
 })
 
 #: Suffixes dropped when folding a callee to its lookup key, longest first.

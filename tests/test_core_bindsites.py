@@ -19,11 +19,20 @@ def test_rpc_binding_callees(name):
 
 @pytest.mark.parametrize("name", [
     "CoUnmarshalInterface", "CoGetInstanceFromIStorage", "CoGetInstanceFromFile", "CoGetObject",
-    "CoGetInterfaceAndReleaseStream", "CoMarshalInterThreadInterfaceInStream",
+    "CoGetInterfaceAndReleaseStream",
     "combase.dll!CoUnmarshalInterface",
 ])
 def test_dcom_unmarshal_callees(name):
     assert classify_callee(name) is BindKind.DCOM_UNMARSHAL
+
+
+@pytest.mark.parametrize("name", [
+    "CoMarshalInterThreadInterfaceInStream", "ole32!CoMarshalInterThreadInterfaceInStream",
+])
+def test_marshal_side_is_not_an_unmarshal_site(name):
+    # The marshal side packs a local in-process interface into a stream; only its partner
+    # CoGetInterfaceAndReleaseStream materializes an interface, so this is not a wire trust boundary.
+    assert classify_callee(name) is BindKind.OTHER
 
 
 @pytest.mark.parametrize("name", [
