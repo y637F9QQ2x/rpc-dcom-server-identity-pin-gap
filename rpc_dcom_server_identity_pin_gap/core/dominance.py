@@ -1,7 +1,7 @@
 """Compose binding family, pin assessment and guard dominance into a pin-gap verdict.
 
 This is the higher-order analysis the plugin adds over the generic dataflow
-primitives the research workflow already has. For every call site it correlates
+primitives an exporter already computes. For every call site it correlates
 three facts the caller supplies, and emits one named server-identity pin-gap row
 (:class:`~.model.SiteRow`):
 
@@ -39,7 +39,7 @@ from .model import (
     SiteRow,
     Verdict,
 )
-from .qos import assess_rpc_pin, parse_authn_level
+from .qos import assess_rpc_pin, parse_authn_level, spn_verified_by_service
 
 __all__ = ["analyze_module", "classify_site"]
 
@@ -61,6 +61,9 @@ _AUTH_KEYS = ("set_auth_info", "authn_level", "authn_service", "security_qos",
 _POLL_EVERY = 256
 
 _NO_SINK_REASON ="the binding reaches no privileged call or returned-handle use; informational only"
+
+_SPN_IGNORED_REASON = ("the server principal name is not counted as a pin: the authentication service "
+                       "(RPC_C_AUTHN_NONE or RPC_C_AUTHN_WINNT) does not verify the server")
 
 
 def _require_mapping(value: Any, where: str) -> Mapping[str, Any]:
@@ -238,7 +241,7 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
 
     ``item`` is one entry of the ``sites`` list: the callee name plus the
     auth-info / QOS slice facts, the DCOM reachability facts, and the reach /
-    dominance facts the research workflow supplies. Malformed scalar fields
+    dominance facts the exporter supplies. Malformed scalar fields
     raise :class:`~.errors.ParseError`; unknown ones are treated as absent.
     """
     where = f"sites[{index}]"
@@ -249,7 +252,12 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
 
     level = parse_authn_level(item.get("authn_level"))
     spn = fold_text(item.get("server_princ_name")).strip()
-    identity_pinned = _sid_pinned(item.get("required_server_sid")) or bool(spn)
+    # Under RPC_C_AUTHN_NONE or RPC_C_AUTHN_WINNT (NTLM) the SPN is not verified (no mutual
+    # authentication), so only a RequiredServerSid counts as the pin there. The SPN is reported as
+    # ignored only when that changes the outcome (no SID pin alongside it).
+    sid_pinned = _sid_pinned(item.get("required_server_sid"))
+    spn_ignored = bool(spn) and not sid_pinned and not spn_verified_by_service(item.get("authn_service"))
+    identity_pinned = sid_pinned or (bool(spn) and not spn_ignored)
     set_auth_info = _set_auth_info(item, level)
     attacker_reachable = _tri(item, "attacker_reachable")
     exporter_pinned = _as_bool(item.get("exporter_pinned"))
@@ -263,6 +271,8 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
     if kind is BindKind.RPC_BINDING:
         verdict, reasons = _verdict_rpc(set_auth_info, level, identity_pinned, reaches, dominates, sink,
                                         auth_known)
+        if spn_ignored:  # a supplied server_princ_name always makes auth_known true
+            reasons = (_SPN_IGNORED_REASON,) + reasons
     elif kind is BindKind.DCOM_UNMARSHAL:
         verdict, reasons = _verdict_dcom(attacker_reachable, exporter_pinned, reaches, dominates, sink)
     else:

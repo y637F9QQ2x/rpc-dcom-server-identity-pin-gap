@@ -99,6 +99,12 @@ SIGNATURES = [
     ("log.py", None, "log_info", ["text", "logger"]),
     ("log.py", None, "log_warn", ["text", "logger"]),
     ("log.py", None, "log_error", ["text", "logger"]),
+    # The report command subclasses BackgroundTaskThread and uses its progress/cancelled properties.
+    ("plugin.py", "BackgroundTaskThread", "__init__", ["initial_progress_text", "can_cancel"]),
+    ("plugin.py", "BackgroundTaskThread", "run", []),
+    ("plugin.py", "BackgroundTaskThread", "start", []),
+    ("plugin.py", "BackgroundTask", "progress", None),
+    ("plugin.py", "BackgroundTask", "cancelled", None),
 ]
 
 
@@ -179,3 +185,14 @@ def test_plugin_uses_only_names_the_real_package_exports():
                 referenced.add(node.args[1].value)
     assert referenced, "the glue modules reference binaryninja"
     assert referenced <= _star_exports(), sorted(referenced - _star_exports())
+
+
+def test_fake_background_task_models_the_used_properties():
+    task = fake.BackgroundTaskThread("text", True)
+    assert task.progress == "text" and task.cancelled is False
+    assert callable(task.start) and callable(task.run)
+    # The real progress and cancelled are properties of BackgroundTask (read and written by the plugin).
+    for name in ("progress", "cancelled"):
+        node = member("plugin.py", "BackgroundTask", name)
+        assert isinstance(node, ast.FunctionDef)
+        assert any(isinstance(d, ast.Name) and d.id == "property" for d in node.decorator_list), name

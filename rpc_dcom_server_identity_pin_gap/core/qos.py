@@ -1,6 +1,6 @@
 """Assess the server-identity pin from the auth-info / QOS argument slice.
 
-For an RPC binding the research workflow backward-slices the arguments of
+For an RPC binding the exporter backward-slices the arguments of
 ``RpcBindingSetAuthInfo`` / ``RpcBindingSetAuthInfoEx`` and the
 ``RPC_SECURITY_QOS`` structure on the path to the binding, and supplies the
 facts this module reads: whether any ``SetAuthInfo`` call is on the path, the
@@ -25,12 +25,12 @@ from __future__ import annotations
 
 import re
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 from .coerce import fold_text
 from .model import AuthnLevel, ChannelAuth, PinAssessment
 
-__all__ = ["LEVEL_NAMES", "assess_rpc_pin", "parse_authn_level"]
+__all__ = ["LEVEL_NAMES", "assess_rpc_pin", "parse_authn_level", "spn_verified_by_service"]
 
 #: Folded level tokens to the AuthnLevel they name (names and bare SDK integers alike).
 LEVEL_NAMES: Mapping[str, AuthnLevel] = MappingProxyType({
@@ -77,6 +77,50 @@ def parse_authn_level(value: Any) -> AuthnLevel:
         except ValueError:  # pragma: no cover - isdigit already guarantees int()
             return AuthnLevel.UNKNOWN
     return AuthnLevel.UNKNOWN
+
+
+#: Authentication services (RPC_C_AUTHN_*) under which a ServerPrincName is not verified:
+#: RPC_C_AUTHN_NONE (0) authenticates nobody and RPC_C_AUTHN_WINNT (10, NTLM) has no mutual
+#: authentication, so the client never proves the server holds the named principal.
+_SPN_UNVERIFIED_SERVICES = frozenset({0, 10})
+_SPN_UNVERIFIED_TOKENS = frozenset({"none", "winnt", "ntlm"})
+
+#: Longest numeric token :func:`spn_verified_by_service` will convert (an SDK constant is 32-bit).
+_MAX_SERVICE_DIGITS = 16
+
+
+def spn_verified_by_service(value: Any) -> bool:
+    """Whether a ``ServerPrincName`` can pin the server under the supplied authentication service.
+
+    ``value`` is the ``authn_service`` fact: an SDK integer, a constant name
+    (``RPC_C_AUTHN_WINNT``) or a short token (``winnt``, ``ntlm``, ``none``,
+    ``10``, ``0xa``). Returns False only for ``RPC_C_AUTHN_NONE`` and
+    ``RPC_C_AUTHN_WINNT``, where no mutual authentication verifies the server;
+    every other service, and an absent or unrecognized value, returns True so
+    inputs without the field keep their meaning. Total: never raises on hostile input.
+    """
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return value not in _SPN_UNVERIFIED_SERVICES
+    text = fold_text(value).strip().lower()
+    if not text or len(text) > 64:
+        return True
+    token = re.sub(r"[^a-z0-9]+", "", text.replace("rpc_c_authn_", ""))
+    if token in _SPN_UNVERIFIED_TOKENS:
+        return False
+    if len(token) <= _MAX_SERVICE_DIGITS:
+        number: Optional[int] = None
+        if token.isdigit():
+            number = int(token)
+        elif token.startswith("0x") and len(token) > 2:
+            try:
+                number = int(token[2:], 16)
+            except ValueError:
+                number = None
+        if number is not None:
+            return number not in _SPN_UNVERIFIED_SERVICES
+    return True
 
 
 def _channel_for(set_auth_info: bool, level: AuthnLevel) -> ChannelAuth:

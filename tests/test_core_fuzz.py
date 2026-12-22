@@ -137,3 +137,31 @@ def test_deeply_nested_site_values_are_bounded():
                          "server_princ_name": ["x"], "attacker_reachable": {"deep": True}}]}
     result = audit_server_pinning(nested, limits=_SMALL)
     assert isinstance(result, dict) and len(result["rows"]) == 1
+
+
+_DECOR = ["", "__imp_", "__imp__", "imp_", "j_", "_", "RPCRT4!", "ole32.dll!", "@", "@8", "@12", "x"]
+_SERVICE_ATOMS = [None, True, 0, 10, 9, 16, -1, 0xFFFFFFFF, 10 ** 5000, "RPC_C_AUTHN_WINNT", "0xa", "0x",
+                  "winnt", "ntlm", "none", "", "1" * 5000, "A" * 20000, ["x"], {"k": 10}, 2.5]
+
+
+def test_fuzz_decorated_callees_and_service_folders_never_raise():
+    from rpc_dcom_server_identity_pin_gap.core.qos import spn_verified_by_service
+
+    rng = random.Random(0x5112)
+    for _ in range(MUTATIONS):
+        base = rng.choice(["RpcBindingFromStringBindingW", "CoUnmarshalInterface", "CoCreateInstance", ""])
+        name = "".join(rng.choice(_DECOR) for _ in range(rng.randint(0, 3))) + base
+        name += "".join(rng.choice(_DECOR) for _ in range(rng.randint(0, 2)))
+        name = _mutate(rng, name) if name and rng.random() < 0.5 else name
+        classify_callee(name)
+        service = rng.choice(_SERVICE_ATOMS)
+        if isinstance(service, str) and service and rng.random() < 0.5:
+            service = _mutate(rng, service)
+        assert isinstance(spn_verified_by_service(service), bool)
+        site = {"callee": name if len(name) <= _SMALL.max_name_len else "x", "authn_service": service,
+                "server_princ_name": rng.choice(["", "host/a", None]), "set_auth_info": True,
+                "authn_level": "pkt_privacy", "reaches_privileged": rng.choice([True, None])}
+        try:
+            _check_result(audit_server_pinning({"sites": [site]}, limits=_SMALL))
+        except ParseError:
+            pass

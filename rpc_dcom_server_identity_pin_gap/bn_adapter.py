@@ -2,13 +2,13 @@
 
 This module and ``plugin.py`` are the only ones that import ``binaryninja``.
 
-Server Identity Pin Gap is a ``bn_analysis`` plugin: it consumes the structured
-analysis the research workflow exports from Binary Ninja (per call site, the
-binding/unmarshal callee, the backward-slice of the auth-info and QOS arguments,
-and the reach/dominance facts), it does not parse the binary's bytes itself.
-This adapter therefore only reads that exported JSON (from a file the user picks
-or from a view-metadata key the workflow writes), hands it to the pure core, and
-shows or writes the result; the core makes every decision.
+Server Identity Pin Gap is a ``bn_analysis`` plugin: it consumes structured
+analysis facts that an exporter or script supplies in the documented JSON format
+(per call site, the binding/unmarshal callee, the backward-slice of the auth-info
+and QOS arguments, and the reach/dominance facts), it does not parse the binary's
+bytes itself. This adapter therefore only reads that JSON (from a file the user
+picks or from a view-metadata key an exporter writes), hands it to the pure core,
+and shows or writes the result; the core makes every decision.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ __all__ = [
 ]
 
 LOGGER_NAME = "Server Identity Pin Gap"
-#: View-metadata key the research workflow may write the exported analysis data under.
+#: View-metadata key an exporter or script may write the analysis data under.
 METADATA_KEY = "rpc_dcom_server_identity_pin_gap.module"
 #: Hard cap on the size of an analysis JSON file the plugin will read (16 MiB).
 MAX_FILE_BYTES = 16 * 1024 * 1024
@@ -118,7 +118,12 @@ def load_analysis_file(path: str) -> Any:
 
 
 def analysis_from_metadata(bv: Any, key: str = METADATA_KEY) -> Optional[Any]:
-    """The analysis data a view stores under ``key`` (None when absent or unreadable)."""
+    """The analysis data a view stores under ``key`` (None when absent or unreadable).
+
+    A key that is present but unreadable (not valid JSON, or not a JSON object)
+    also returns None, and the reason is logged at warn level so it is not
+    mistaken for an absent key.
+    """
     getter = getattr(bv, "query_metadata", None) if bv is not None else None
     if not callable(getter):
         return None
@@ -129,9 +134,14 @@ def analysis_from_metadata(bv: Any, key: str = METADATA_KEY) -> Optional[Any]:
     if isinstance(value, str):
         try:
             return _coerce_json(value, f"metadata {key}")
-        except ParseError:
+        except ParseError as exc:
+            log("warn", f"metadata {key} is present but unreadable: {exc}")
             return None
-    return value if isinstance(value, dict) else None
+    if isinstance(value, dict):
+        return value
+    if value is not None:
+        log("warn", f"metadata {key} is present but unreadable: a {type(value).__name__} is not a JSON object")
+    return None
 
 
 def write_json(path: str, text: str) -> None:

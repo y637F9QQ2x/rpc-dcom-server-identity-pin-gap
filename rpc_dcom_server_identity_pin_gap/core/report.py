@@ -103,7 +103,7 @@ def _ordered(report: Report, include_pinned: bool) -> List[SiteRow]:
 def markdown_report(report: Report, title: str, *, include_pinned: bool = False) -> str:
     """A Markdown table of the pin-gap rows, gaps first."""
     lines: List[str] = [f"# {_escape(title)}", ""]
-    lines.append(report.module or "(unnamed module)")
+    lines.append(_escape(report.module) if report.module else "(unnamed module)")
     lines.append("")
     lines.append(f"Analyzed {len(report.rows)} call site(s); {len(report.gaps)} server-identity pin gap(s).")
     if report.truncated:
@@ -116,14 +116,16 @@ def markdown_report(report: Report, title: str, *, include_pinned: bool = False)
     if not shown:
         lines.append("No server-identity pin gaps found.")
         return "\n".join(lines) + "\n"
-    lines.append("| Site | Callee | Kind | Verdict | Score | Level | Identity pin | Sink |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    lines.append("| Site | Function | Callee | Kind | Verdict | Score | Level | Identity pin | Sink | Reason |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for row in shown:
         pin = "yes" if row.identity_pinned else "no"
+        # The last reason is the decisive one (the verdict step that settled the row).
+        reason = row.reasons[-1] if row.reasons else "-"
         lines.append(
-            f"| {_escape(row.site_id or '-')} | {_escape(row.callee or '-')} | {row.bind_kind.value} "
-            f"| {_VERDICT_LABEL[row.verdict]} | {row.score} | {row.level.name} | {pin} "
-            f"| {_escape(row.privileged_sink or '-')} |"
+            f"| {_escape(row.site_id or '-')} | {_escape(row.function or '-')} | {_escape(row.callee or '-')} "
+            f"| {row.bind_kind.value} | {_VERDICT_LABEL[row.verdict]} | {row.score} | {row.level.name} | {pin} "
+            f"| {_escape(row.privileged_sink or '-')} | {_escape(reason)} |"
         )
     return "\n".join(lines) + "\n"
 

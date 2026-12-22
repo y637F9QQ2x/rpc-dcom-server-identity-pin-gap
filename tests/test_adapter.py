@@ -142,3 +142,30 @@ def test_write_json(tmp_path):
     out = tmp_path / "out.json"
     adapter.write_json(str(out), '{"a": 1}\n')
     assert out.read_text(encoding="utf-8") == '{"a": 1}\n'
+
+
+def test_analysis_from_metadata_bad_string_logs_present_but_unreadable():
+    bv = binaryninja.BinaryView()
+    bv.store_metadata(adapter.METADATA_KEY, "{not json")
+    assert adapter.analysis_from_metadata(bv) is None
+    warns = [text for level, text, _log in binaryninja.LOG if level == "warn"]
+    assert any("present but unreadable" in text for text in warns)
+
+
+def test_analysis_from_metadata_non_object_logs_its_type():
+    bv = binaryninja.BinaryView()
+    bv.store_metadata(adapter.METADATA_KEY, [1, 2])
+    assert adapter.analysis_from_metadata(bv) is None
+    assert any(level == "warn" and "list is not a JSON object" in text for level, text, _log in binaryninja.LOG)
+
+
+def test_analysis_from_metadata_absent_logs_nothing():
+    assert adapter.analysis_from_metadata(binaryninja.BinaryView()) is None
+    assert not [entry for entry in binaryninja.LOG if entry[0] == "warn"]
+
+
+def test_analysis_from_metadata_stored_none_logs_nothing():
+    bv = binaryninja.BinaryView()
+    bv.store_metadata(adapter.METADATA_KEY, None)
+    assert adapter.analysis_from_metadata(bv) is None
+    assert not [entry for entry in binaryninja.LOG if entry[0] == "warn"]

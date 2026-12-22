@@ -6,8 +6,9 @@ RPC or DCOM call and trusts whoever answers, without pinning the identity of the
 server it talks to, is a confused deputy: a rogue server that registers the
 endpoint first, or wins the Endpoint Mapper race, takes over the real server's
 identity. For every client binding or unmarshal site the plugin
-correlates three facts the research workflow exports from Binary Ninja, and
-emits one named verdict:
+correlates three facts that an exporter or script supplies from its Binary Ninja
+analysis (in the JSON format documented under Input format), and emits one
+named verdict:
 
 1. the binding family: an RPC client binding (`RpcBindingFromStringBinding`,
    `RpcStringBindingCompose`, `RpcBindingCreate`) or a DCOM unmarshal
@@ -48,8 +49,8 @@ standard library.
 
 ## Input format
 
-The plugin consumes one client module as a JSON object (the structured export of
-the research workflow's Binary Ninja analysis):
+The plugin consumes one client module as a JSON object. Any exporter or script
+that supplies these facts from a Binary Ninja analysis can produce it:
 
 ```json
 {
@@ -83,6 +84,20 @@ tri-state flag (`attacker_reachable`, `reaches_privileged`,
 `pin_dominates_sink`) given as `null` or an unrecognized value such as
 `"unknown"` is treated as absent (unknown), not as `false`.
 
+`callee` may be the plain API name or the spelling Binary Ninja shows for an
+import or thunk: a module prefix (`RPCRT4!RpcBindingFromStringBindingW`), an
+import-table prefix (`__imp_`, `__imp__`, `imp_`), a thunk prefix (`j_`) and an
+x86 stdcall `@N` suffix (`_RpcBindingFromStringBindingW@8`) are all folded to
+the same API.
+
+`authn_service` (optional) is the `RPC_C_AUTHN_*` authentication service passed
+to `RpcBindingSetAuthInfo(Ex)`, as an integer or a constant name. Under
+`RPC_C_AUTHN_NONE` (0) or `RPC_C_AUTHN_WINNT` (10, NTLM) the server principal
+name is not verified (there is no mutual authentication), so a
+`server_princ_name` does not count as a server-identity pin there; only a
+`required_server_sid` does, and the row says so in its reasons. Any other
+service, or an absent `authn_service`, leaves the SPN counted as before.
+
 ## Usage
 
 Run the commands from the `Plugins > Server Identity Pin Gap` menu:
@@ -91,14 +106,19 @@ Run the commands from the `Plugins > Server Identity Pin Gap` menu:
   loads an exported module analysis JSON file and shows the pin-gap report.
 - `Plugins > Server Identity Pin Gap > Analyze Server-Identity Pin Gaps from View Metadata`
   analyzes analysis data stored in this view's metadata (under
-  `rpc_dcom_server_identity_pin_gap.module`), which the research workflow can
-  write.
+  `rpc_dcom_server_identity_pin_gap.module`), which an exporter or script can
+  write. When the key is present but unreadable (not valid JSON or not a JSON
+  object) the reason is logged at warn level.
 - `Plugins > Server Identity Pin Gap > Export Server-Identity Pin Gap Report...`
   loads an analysis JSON file and writes the full report as JSON.
+- `Plugins > Server Identity Pin Gap > Export Server-Identity Pin Gap Report from View Metadata...`
+  writes the full report as JSON for the analysis data stored in this view's
+  metadata.
 
-Each report ranks gaps first and gives, per call site, the verdict, a score, the
-binding family, the authentication level, whether the server identity is pinned,
-and the reachable privileged sink.
+Each report ranks gaps first and gives, per call site, the containing function,
+the verdict, a score, the binding family, the authentication level, whether the
+server identity is pinned, the reachable privileged sink, and the decisive
+reason.
 
 ### Verdicts
 
@@ -135,6 +155,11 @@ Settings live under `Settings > Server Identity Pin Gap`:
 - Whether a DCOM unmarshal source is attacker-reachable, and whether a pin
   dominates the privileged use, are the hard inputs to get right; when they are
   absent the plugin reports `likely-pin-gap` rather than guessing a hard gap.
+- Input size is capped. At most 65536 sites per module are analyzed; a longer
+  list is truncated, and the report says so ("at least N sites") and logs it at
+  warn level. A text field (callee, site, function, module, sink) longer than
+  4096 characters is rejected as malformed input and the analysis stops with an
+  error. An analysis JSON file larger than 16 MiB is not read.
 
 ## Prior art
 

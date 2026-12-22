@@ -1,7 +1,7 @@
 """Classify a client call site as an RPC binding, a DCOM unmarshal, or neither.
 
-The research workflow supplies, per call site, the name of the callee the client
-reaches (``bn_sinks`` / the symbol at the call): the RPC runtime binder that
+The exporter (any script that supplies the documented JSON facts) names, per call
+site, the callee the client reaches (the symbol at the call): the RPC runtime binder that
 turns a string binding into a usable handle (``RpcBindingFromStringBinding``,
 ``RpcStringBindingCompose`` and friends), or the COM/DCOM unmarshal that
 materializes an interface pointer from a wire OBJREF or a moniker
@@ -45,18 +45,40 @@ BIND_KINDS: Mapping[str, BindKind] = MappingProxyType({
 _SUFFIXES = ("exa", "exw", "ex", "a", "w")
 
 
-def _base_name(name: object) -> str:
-    """Fold a callee spelling to its lookup key: drop namespace, module, trailing A/W/Ex.
+#: Import-table and thunk prefixes Binary Ninja and linkers put before a callee name (folded).
+_DECORATION_PREFIXES = ("imp_", "j_")
 
-    Total: an oversized integer or string folds to ``""`` (hence an ``OTHER``
-    site), so this never raises on hostile input.
+#: Upper bound on how many decoration prefixes are peeled from one name.
+_MAX_PREFIX_PEELS = 8
+
+
+def _base_name(name: object) -> str:
+    """Fold a callee spelling to its lookup key: drop namespace, module, decoration, trailing A/W/Ex.
+
+    Decoration covers the import and thunk spellings Binary Ninja shows
+    (``__imp_X``, ``__imp__X``, ``imp_X``, ``j_X``) and the x86 stdcall
+    ``@N`` byte-count suffix (``_X@8``), so the same API is recognized whatever
+    symbol spelling the exporter kept. Total: an oversized integer or string
+    folds to ``""`` (hence an ``OTHER`` site), so this never raises on hostile input.
     """
     text = fold_text(name).strip()
     for separator in ("!", "::", "."):
         if separator in text:
             text = text.rsplit(separator, 1)[-1]
-    text = text.strip().lstrip("_").lower()
-    return text
+    text = text.strip()
+    head, at, tail = text.rpartition("@")
+    if at and head and tail.isdigit():
+        text = head
+    text = text.lower()
+    for _ in range(_MAX_PREFIX_PEELS):
+        text = text.lstrip("_")
+        for prefix in _DECORATION_PREFIXES:
+            if text.startswith(prefix) and len(text) > len(prefix):
+                text = text[len(prefix):]
+                break
+        else:
+            break
+    return text.lstrip("_")
 
 
 def _candidates(base: str) -> "list[str]":

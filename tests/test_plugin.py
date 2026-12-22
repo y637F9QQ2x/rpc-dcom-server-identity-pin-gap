@@ -199,3 +199,55 @@ def test_report_task_cancel_while_rendering_shows_no_report(tmp_path, monkeypatc
     task.start()
     assert not bv.reports
     assert any(level == "warn" and "cancelled while rendering" in text for level, text, _log in binaryninja.LOG)
+
+
+def test_analyze_metadata_missing_says_no_readable_data():
+    assert plugin.cmd_analyze_metadata(binaryninja.BinaryView()) is None
+    assert any(level == "warn" and "no readable analysis data" in text for level, text, _log in binaryninja.LOG)
+
+
+def test_analyze_metadata_corrupt_is_reported_as_unreadable():
+    bv = binaryninja.BinaryView()
+    bv.store_metadata(plugin.adapter.METADATA_KEY, "{not json")
+    assert plugin.cmd_analyze_metadata(bv) is None
+    warns = [text for level, text, _log in binaryninja.LOG if level == "warn"]
+    assert any("present but unreadable" in text for text in warns)
+    assert any("no readable analysis data" in text for text in warns)
+
+
+def test_export_metadata_writes_file(tmp_path):
+    bv = binaryninja.BinaryView()
+    bv.store_metadata(plugin.adapter.METADATA_KEY, GAP)
+    out = tmp_path / "meta-report.json"
+    binaryninja.queue_response("save", str(out))
+    task = plugin.cmd_export_metadata(bv)
+    assert task is not None and task.written == str(out)
+    assert json.loads(out.read_text(encoding="utf-8"))["gap_sites"] == [0]
+
+
+def test_export_metadata_without_data_asks_for_no_destination():
+    assert plugin.cmd_export_metadata(binaryninja.BinaryView()) is None
+    assert not [prompt for prompt in binaryninja.PROMPTS if prompt[0] == "save"]
+
+
+def test_export_metadata_cancel_destination():
+    bv = binaryninja.BinaryView()
+    bv.store_metadata(plugin.adapter.METADATA_KEY, GAP)
+    assert plugin.cmd_export_metadata(bv) is None
+
+
+def test_export_metadata_bytes_destination(tmp_path):
+    bv = binaryninja.BinaryView()
+    bv.store_metadata(plugin.adapter.METADATA_KEY, json.dumps(GAP))
+    out = tmp_path / "bytes.json"
+    binaryninja.queue_response("save", str(out).encode("utf-8"))
+    task = plugin.cmd_export_metadata(bv)
+    assert task.written == str(out) and out.is_file()
+
+
+def test_export_metadata_command_is_registered():
+    names = [name for _context, name, *_rest in plugin.COMMANDS]
+    assert plugin.MENU + "Export Server-Identity Pin Gap Report from View Metadata..." in names
+    assert names[:3] == [plugin.MENU + "Analyze Module for Server-Identity Pin Gaps...",
+                         plugin.MENU + "Analyze Server-Identity Pin Gaps from View Metadata",
+                         plugin.MENU + "Export Server-Identity Pin Gap Report..."]

@@ -200,13 +200,34 @@ def cmd_analyze_file(bv: Any) -> Optional["_ReportTask"]:
 
 def cmd_analyze_metadata(bv: Any) -> Optional["_ReportTask"]:
     """Report the pin gaps of the analysis data stored in this view's metadata."""
-    data = adapter.analysis_from_metadata(bv)
+    data = _metadata_or_warn(bv)
     if data is None:
-        adapter.show_message(TITLE, f"This view stores no analysis data under {adapter.METADATA_KEY}.",
-                             warning=True)
-        adapter.log("warn", f"no analysis data under {adapter.METADATA_KEY}")
         return None
     task = _ReportTask(bv, lambda: data, Options.from_settings())
+    task.start()
+    return task
+
+
+def _metadata_or_warn(bv: Any) -> Optional[Any]:
+    """The view's stored analysis data, or None after telling the user none is readable."""
+    data = adapter.analysis_from_metadata(bv)
+    if data is None:
+        adapter.show_message(TITLE, f"This view stores no readable analysis data under {adapter.METADATA_KEY}.",
+                             warning=True)
+        adapter.log("warn", f"no readable analysis data under {adapter.METADATA_KEY}")
+    return data
+
+
+def cmd_export_metadata(bv: Any) -> Optional["_ReportTask"]:
+    """Write the full pin-gap report for the analysis data stored in this view's metadata as JSON."""
+    data = _metadata_or_warn(bv)
+    if data is None:
+        return None
+    destination = binaryninja.get_save_filename_input("Write the pin-gap report to", "*.json",
+                                                      "server-identity-pin-gaps.json")
+    if not destination:
+        return None
+    task = _ReportTask(bv, lambda: data, Options.from_settings(), destination=_decode_path(destination))
     task.start()
     return task
 
@@ -245,6 +266,9 @@ COMMANDS: Tuple[Tuple[str, str, str, Callable[..., Any], Callable[..., bool]], .
     ("view", MENU + "Export Server-Identity Pin Gap Report...",
      "Write the full server-identity pin-gap report for an exported module as JSON",
      cmd_export_json, _valid_view),
+    ("view", MENU + "Export Server-Identity Pin Gap Report from View Metadata...",
+     "Write the full server-identity pin-gap report for the analysis data stored in this view's metadata as JSON",
+     cmd_export_metadata, _valid_view),
 )
 
 

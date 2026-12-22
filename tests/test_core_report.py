@@ -147,3 +147,48 @@ def test_oversize_int_with_raised_name_len_limit_raises_parse_error():
 def test_huge_int_in_total_folder_fields_serializes(data):
     result = audit_server_pinning(data)
     json.dumps(result)  # must not raise the 4300-digit ValueError
+
+
+def test_markdown_escapes_the_module_name():
+    report = analyze_module({"module": "evil|mod\n# Heading", "sites": []})
+    md = markdown_report(report, "T")
+    assert "evil\\|mod # Heading" in md
+    assert "\n# Heading" not in md
+
+
+def test_markdown_unnamed_module():
+    assert "(unnamed module)" in markdown_report(analyze_module({"sites": []}), "T")
+
+
+def test_markdown_has_function_and_decisive_reason_columns():
+    report = analyze_module(MODULE)
+    md = markdown_report(report, "Title")
+    assert "| Site | Function | Callee |" in md and "| Reason |" in md
+    gap = [line for line in md.splitlines() if line.startswith("| 0x1200 ")][0]
+    assert "| DeployPackage |" in gap
+    assert gap.rstrip().endswith(f"| {report.rows[0].reasons[-1]} |")
+
+
+def test_markdown_row_without_function_or_reasons_uses_placeholders():
+    from rpc_dcom_server_identity_pin_gap.core.model import BindKind, Report, SiteRow, Verdict
+
+    row = SiteRow(site_id="0x1", callee="RpcBindingFromStringBinding", bind_kind=BindKind.RPC_BINDING,
+                  verdict=Verdict.PIN_GAP, score=90)
+    md = markdown_report(Report(module="m", rows=(row,)), "T")
+    line = [text for text in md.splitlines() if text.startswith("| 0x1 ")][0]
+    assert line.startswith("| 0x1 | - | RpcBindingFromStringBinding |") and line.rstrip().endswith("| - |")
+
+
+def test_markdown_reason_is_escaped():
+    report = analyze_module({"sites": [{"callee": "RpcBindingFromStringBinding", "site": "0x9",
+                                        "set_auth_info": True, "authn_level": "pkt_privacy",
+                                        "required_server_sid": True, "reaches_privileged": True,
+                                        "privileged_sink": "Sink|X"}]})
+    md = markdown_report(report, "T", include_pinned=True)
+    assert "Sink\\|X" in md
+
+
+def test_json_export_shape_is_unchanged_by_the_markdown_columns():
+    result = report_to_dict(analyze_module(MODULE))
+    assert set(result) == {"module", "sites_seen", "sites_analyzed", "truncated", "warnings", "counts",
+                           "gap_sites", "rows"}

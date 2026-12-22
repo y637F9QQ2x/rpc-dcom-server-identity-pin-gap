@@ -392,3 +392,49 @@ def test_analyze_module_cancel_hook_false_runs_to_completion():
     sites = [{"callee": RPC, "set_auth_info": False} for _ in range(5)]
     report = analyze_module({"sites": sites}, should_cancel=lambda: False)
     assert len(report.rows) == 5
+
+
+# --- authentication service and the SPN pin --------------------------------
+
+def _strong_spn(**kw):
+    base = dict(callee=RPC, set_auth_info=True, authn_level="pkt_privacy", server_princ_name="host/dc01",
+                pin_dominates_sink=True, reaches_privileged=True)
+    base.update(kw)
+    return _site(**base)
+
+
+def test_spn_pin_without_service_is_unchanged():
+    row = _strong_spn()
+    assert row.identity_pinned is True and row.verdict is Verdict.PINNED
+
+
+@pytest.mark.parametrize("service", ["RPC_C_AUTHN_GSS_NEGOTIATE", 16, "RPC_C_AUTHN_GSS_KERBEROS"])
+def test_spn_pin_with_mutual_auth_service_is_pinned(service):
+    row = _strong_spn(authn_service=service)
+    assert row.identity_pinned is True and row.verdict is Verdict.PINNED
+
+
+@pytest.mark.parametrize("service", ["RPC_C_AUTHN_WINNT", 10, "RPC_C_AUTHN_NONE", 0])
+def test_spn_only_pin_under_ntlm_or_none_is_a_gap(service):
+    row = _strong_spn(authn_service=service)
+    assert row.identity_pinned is False and row.verdict is Verdict.PIN_GAP and row.is_gap
+    assert row.reasons[0].startswith("the server principal name is not counted as a pin")
+
+
+def test_required_server_sid_still_pins_under_ntlm():
+    row = _strong_spn(authn_service="RPC_C_AUTHN_WINNT", required_server_sid="S-1-5-18")
+    assert row.identity_pinned is True and row.verdict is Verdict.PINNED
+    assert not any("not counted as a pin" in reason for reason in row.reasons)
+
+
+def test_ntlm_without_spn_adds_no_spn_reason():
+    row = _site(callee=RPC, set_auth_info=True, authn_level="pkt_privacy", authn_service=10,
+                reaches_privileged=True)
+    assert row.verdict is Verdict.PIN_GAP
+    assert not any("not counted as a pin" in reason for reason in row.reasons)
+
+
+def test_ntlm_spn_on_a_dcom_row_only_changes_the_identity_flag():
+    row = _site(callee=DCOM, attacker_reachable=True, exporter_pinned=True, pin_dominates_sink=True,
+                reaches_privileged=True, server_princ_name="host/x", authn_service=10)
+    assert row.identity_pinned is False and row.verdict is Verdict.PINNED
