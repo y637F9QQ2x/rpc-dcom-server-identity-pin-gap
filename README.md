@@ -91,12 +91,18 @@ x86 stdcall `@N` suffix (`_RpcBindingFromStringBindingW@8`) are all folded to
 the same API.
 
 `authn_service` (optional) is the `RPC_C_AUTHN_*` authentication service passed
-to `RpcBindingSetAuthInfo(Ex)`, as an integer or a constant name. Under
-`RPC_C_AUTHN_NONE` (0) or `RPC_C_AUTHN_WINNT` (10, NTLM) the server principal
-name is not verified (there is no mutual authentication), so a
-`server_princ_name` does not count as a server-identity pin there; only a
-`required_server_sid` does, and the row says so in its reasons. Any other
-service, or an absent `authn_service`, leaves the SPN counted as before.
+to `RpcBindingSetAuthInfo(Ex)`, as an integer (decimal or `0x` hex) or a
+constant name in any case or separator spelling (`RPC_C_AUTHN_WINNT`,
+`rpc-c-authn-winnt`, `winnt`, `ntlm`, `ntlmssp`); an annotated value such as
+`10 (RPC_C_AUTHN_WINNT)` is read by its leading part. Under `RPC_C_AUTHN_WINNT`
+(10, NTLM) or `RPC_C_AUTHN_DEFAULT` (`0xFFFFFFFF` or -1, which the RPC runtime
+maps to NTLM) the server principal name is not verified (there is no mutual
+authentication), so a `server_princ_name` does not count as a server-identity
+pin there; only a `required_server_sid` does, and the row says so in its
+reasons. Under `RPC_C_AUTHN_NONE` (0) nothing is authenticated: the binding is
+treated as unauthenticated, and neither a `server_princ_name` nor a
+`required_server_sid` counts as a pin. Any other service, or an absent or
+unrecognized `authn_service`, leaves the SPN counted as before.
 
 ## Usage
 
@@ -115,10 +121,13 @@ Run the commands from the `Plugins > Server Identity Pin Gap` menu:
   writes the full report as JSON for the analysis data stored in this view's
   metadata.
 
-Each report ranks gaps first and gives, per call site, the containing function,
-the verdict, a score, the binding family, the authentication level, whether the
-server identity is pinned, the reachable privileged sink, and the decisive
-reason.
+Each report ranks gaps first. The Markdown and JSON reports give, per call site,
+the containing function, the verdict, a score, the binding family, the
+authentication level, whether the server identity is pinned, the reachable
+privileged sink, and the decisive reason (in Markdown, preceded by the reason a
+supplied server identity was not counted, when that applies). The plain-text
+view lists each call site with its containing function, verdict, score, binding
+family and every reason.
 
 ### Verdicts
 
@@ -159,7 +168,8 @@ Settings live under `Settings > Server Identity Pin Gap`:
   list is truncated, and the report says so ("at least N sites") and logs it at
   warn level. A text field (callee, site, function, module, sink) longer than
   4096 characters is rejected as malformed input and the analysis stops with an
-  error. An analysis JSON file larger than 16 MiB is not read.
+  error. A `server_princ_name` longer than 4096 characters is not rejected but
+  ignored: it does not count as a pin, and the row's reasons say so. An analysis JSON file larger than 16 MiB is not read.
 
 ## Prior art
 

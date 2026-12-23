@@ -82,3 +82,20 @@ def test_decorated_non_binding_or_degenerate_names_are_other(name):
 
 def test_decoration_peel_is_bounded_but_handles_a_few_layers():
     assert classify_callee("j_" * 7 + "RpcBindingFromStringBindingW") is BindKind.RPC_BINDING
+
+
+@pytest.mark.parametrize("name, kind", [
+    ("__imp_load_RpcBindingFromStringBindingW", BindKind.RPC_BINDING),
+    ("__imp_aux_CoUnmarshalInterface", BindKind.DCOM_UNMARSHAL),
+    ("RPCRT4!__imp_load_RpcBindingCreateW", BindKind.RPC_BINDING),
+    ("RpcBindingFromStringBindingW @8", BindKind.RPC_BINDING),
+    ("_CoUnmarshalInterface @12", BindKind.DCOM_UNMARSHAL),
+])
+def test_delay_load_import_and_spaced_stdcall_spellings_are_recognized(name, kind):
+    assert classify_callee(name) is kind
+
+
+@pytest.mark.parametrize("name", ["__imp_load_", "__imp_aux_", "load_RpcBindingFromStringBindingW",
+                                  "__imp_load_CoCreateInstance"])
+def test_delay_load_infix_is_only_peeled_after_imp(name):
+    assert classify_callee(name) is BindKind.OTHER

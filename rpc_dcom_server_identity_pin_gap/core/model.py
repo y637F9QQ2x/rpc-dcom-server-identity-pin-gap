@@ -127,6 +127,8 @@ class SiteRow:
     reaches_privileged: Optional[bool] = None
     pin_dominates_sink: Optional[bool] = None
     reasons: Tuple[str, ...] = ()
+    #: Why a supplied server identity (SPN or SID) was not counted as the pin, or "" (RPC rows only).
+    identity_note: str = ""
 
     @property
     def is_gap(self) -> bool:

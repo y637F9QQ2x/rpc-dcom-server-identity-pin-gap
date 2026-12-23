@@ -80,15 +80,23 @@ from rpc_dcom_server_identity_pin_gap.core.qos import spn_verified_by_service  #
 @pytest.mark.parametrize("value", [
     0, 10, "RPC_C_AUTHN_WINNT", "rpc_c_authn_none", "winnt", "NTLM", "none", "10", "0", "0xa", "0x0",
     " RPC_C_AUTHN_WINNT ",
+    # RPC_C_AUTHN_DEFAULT is mapped to RPC_C_AUTHN_WINNT (NTLM) by the runtime.
+    0xFFFFFFFF, -1, "RPC_C_AUTHN_DEFAULT", "default", "0xffffffff", "0xFFFFFFFF", "4294967295",
+    # Separator, case and alias spellings of the same constants.
+    "rpc-c-authn-winnt", "RpcCAuthnWinnt", "RPC C AUTHN WINNT", "ntlmssp", "NTLMSSP", "Rpc-C-Authn-Default",
+    # Integral floats and annotated values.
+    10.0, 0.0, "10 (RPC_C_AUTHN_WINNT)", "RPC_C_AUTHN_WINNT (10)", "0xa /* winnt */",
 ])
 def test_spn_not_verified_under_none_or_ntlm(value):
     assert spn_verified_by_service(value) is False
 
 
 @pytest.mark.parametrize("value", [
-    None, True, False, 9, 16, 0xFFFFFFFF, "RPC_C_AUTHN_GSS_NEGOTIATE", "RPC_C_AUTHN_GSS_KERBEROS",
-    "RPC_C_AUTHN_DEFAULT", "kerberos", "16", "9", "", "   ", "0x", "0xzz", "x" * 65, "1" * 40,
+    None, True, False, 9, 16, "RPC_C_AUTHN_GSS_NEGOTIATE", "RPC_C_AUTHN_GSS_KERBEROS",
+    "kerberos", "16", "9", "", "   ", "0x", "0xzz", "x" * 65, "1" * 40,
     ["winnt"], {"service": 10}, 3.5,
+    # Signed strings and other negative integers are not a service value; non-integral floats neither.
+    "-10", "+10", "-0", -10, -2, 10.5, float("nan"), float("inf"), "10abc", "rpc_c_authn_level_none",
 ])
 def test_spn_verified_for_other_absent_or_unrecognized_services(value):
     assert spn_verified_by_service(value) is True
@@ -96,3 +104,38 @@ def test_spn_verified_for_other_absent_or_unrecognized_services(value):
 
 def test_spn_verified_for_an_oversized_integer_service():
     assert spn_verified_by_service(10 ** 5000) is True
+
+
+from rpc_dcom_server_identity_pin_gap.core.qos import (  # noqa: E402
+    AUTHN_DEFAULT,
+    SID_IGNORED_REASON,
+    SPN_IGNORED_REASON,
+    parse_authn_service,
+)
+
+
+@pytest.mark.parametrize("value, expected", [
+    (-1, AUTHN_DEFAULT), (0xFFFFFFFF, AUTHN_DEFAULT), ("RPC_C_AUTHN_DEFAULT", AUTHN_DEFAULT),
+    ("0xffffffff", AUTHN_DEFAULT), (10.0, 10), ("ntlmssp", 10), ("rpc-c-authn-none", 0),
+    ("10 (RPC_C_AUTHN_WINNT)", 10), ("RPC_C_AUTHN_NONE (0)", 0), ("16", 16), ("0x10", 16), (9, 9),
+    ("RPC_C_AUTHN_GSS_NEGOTIATE", None), ("-10", None), ("+10", None), (-10, None), (2.5, None),
+    (float("nan"), None), (None, None), (True, None), ("", None), ("0x", None), ("1" * 17, None),
+])
+def test_parse_authn_service(value, expected):
+    assert parse_authn_service(value) == expected
+
+
+def test_spn_ignored_reason_replaces_the_no_spn_claim():
+    assess = assess_rpc_pin(True, AuthnLevel.PKT_PRIVACY, False, spn_ignored=True)
+    assert assess.reasons[0].startswith(SPN_IGNORED_REASON)
+    assert "QOS names no RequiredServerSid" in assess.reasons[0]
+    assert not any("no RequiredServerSid or SPN" in reason for reason in assess.reasons)
+    assert sum(SPN_IGNORED_REASON in reason for reason in assess.reasons) == 1
+
+
+def test_service_none_makes_the_channel_unauthenticated():
+    assess = assess_rpc_pin(True, AuthnLevel.PKT_PRIVACY, False, sid_ignored=True, service_none=True)
+    assert assess.channel is ChannelAuth.NONE
+    assert SID_IGNORED_REASON in assess.reasons
+    assert any("RPC_C_AUTHN_NONE: the binding is unauthenticated" in reason for reason in assess.reasons)
+    assert not any("no RequiredServerSid or SPN" in reason for reason in assess.reasons)

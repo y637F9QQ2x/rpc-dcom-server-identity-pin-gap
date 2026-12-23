@@ -438,3 +438,64 @@ def test_ntlm_spn_on_a_dcom_row_only_changes_the_identity_flag():
     row = _site(callee=DCOM, attacker_reachable=True, exporter_pinned=True, pin_dominates_sink=True,
                 reaches_privileged=True, server_princ_name="host/x", authn_service=10)
     assert row.identity_pinned is False and row.verdict is Verdict.PINNED
+
+
+# --- RPC_C_AUTHN_DEFAULT, RPC_C_AUTHN_NONE and the identity reasons ---------
+
+@pytest.mark.parametrize("service", ["default", "RPC_C_AUTHN_DEFAULT", 0xFFFFFFFF, -1, "0xffffffff",
+                                     "rpc-c-authn-winnt", "RpcCAuthnWinnt", "ntlmssp", 10.0,
+                                     "10 (RPC_C_AUTHN_WINNT)"])
+def test_spn_only_pin_under_default_or_ntlm_spellings_is_a_gap(service):
+    row = _site(callee="RpcBindingFromStringBindingW", authn_level=6, authn_service=service,
+                server_princ_name="host/x", pin_dominates_sink=True, reaches_privileged=True)
+    assert row.identity_pinned is False and row.verdict is Verdict.PIN_GAP and row.is_gap
+
+
+def test_spn_ignored_reasons_do_not_contradict_the_input():
+    row = _strong_spn(authn_service="RPC_C_AUTHN_WINNT")
+    assert not any("no RequiredServerSid or SPN" in reason for reason in row.reasons)
+    assert sum("not counted as a pin" in reason for reason in row.reasons) == 1
+    assert "QOS names no RequiredServerSid" in row.reasons[0]
+    assert row.identity_note == row.reasons[0]
+
+
+@pytest.mark.parametrize("service", [0, "RPC_C_AUTHN_NONE", "none"])
+def test_service_none_is_unauthenticated_even_with_a_sid(service):
+    row = _site(callee=RPC, set_auth_info=True, authn_level="pkt_privacy", authn_service=service,
+                required_server_sid="S-1-5-18", pin_dominates_sink=True, reaches_privileged=True)
+    assert row.channel is ChannelAuth.NONE
+    assert row.identity_pinned is False and row.verdict is Verdict.PIN_GAP
+    assert any("rogue server" in reason for reason in row.reasons)
+    assert any("RequiredServerSid is not counted as a pin" in reason for reason in row.reasons)
+    assert not any("authenticates itself" in reason for reason in row.reasons)
+    assert not any("RequiredServerSid or SPN" in reason for reason in row.reasons)
+
+
+def test_service_none_with_sid_and_spn_names_both_ignored():
+    row = _strong_spn(authn_service=0, required_server_sid="S-1-5-18")
+    assert row.channel is ChannelAuth.NONE and row.verdict is Verdict.PIN_GAP
+    assert row.reasons[0].startswith("the server principal name is not counted as a pin")
+    assert "QOS names no RequiredServerSid" not in row.reasons[0]
+    assert "RequiredServerSid is not counted" in row.identity_note
+
+
+def test_service_none_without_identity_is_unauthenticated():
+    row = _site(callee=RPC, set_auth_info=True, authn_level="pkt_privacy", authn_service=0,
+                reaches_privileged=True)
+    assert row.channel is ChannelAuth.NONE and row.verdict is Verdict.PIN_GAP
+    assert row.identity_note == ""
+
+
+def test_overlength_spn_is_reported_not_silently_dropped():
+    row = _strong_spn(server_princ_name="h" * 5000)
+    assert row.identity_pinned is False and row.verdict is Verdict.PIN_GAP
+    assert row.reasons[0].startswith("the server_princ_name value is too long")
+    assert row.identity_note == row.reasons[0]
+    huge = _strong_spn(server_princ_name=10 ** 5000)
+    assert huge.reasons[0].startswith("the server_princ_name value is too long")
+
+
+def test_blank_spn_is_not_reported_as_dropped():
+    row = _strong_spn(server_princ_name="   ", required_server_sid=True)
+    assert row.verdict is Verdict.PINNED and row.identity_note == ""
+    assert not any("too long" in reason for reason in row.reasons)

@@ -48,6 +48,9 @@ _SUFFIXES = ("exa", "exw", "ex", "a", "w")
 #: Import-table and thunk prefixes Binary Ninja and linkers put before a callee name (folded).
 _DECORATION_PREFIXES = ("imp_", "j_")
 
+#: Delay-load / auxiliary import infixes that follow an ``imp_`` prefix (``__imp_load_X``, ``__imp_aux_X``).
+_IMP_INFIXES = ("load_", "aux_")
+
 #: Upper bound on how many decoration prefixes are peeled from one name.
 _MAX_PREFIX_PEELS = 8
 
@@ -56,7 +59,8 @@ def _base_name(name: object) -> str:
     """Fold a callee spelling to its lookup key: drop namespace, module, decoration, trailing A/W/Ex.
 
     Decoration covers the import and thunk spellings Binary Ninja shows
-    (``__imp_X``, ``__imp__X``, ``imp_X``, ``j_X``) and the x86 stdcall
+    (``__imp_X``, ``__imp__X``, ``imp_X``, ``j_X``, and the delay-load
+    ``__imp_load_X`` / ``__imp_aux_X``) and the x86 stdcall
     ``@N`` byte-count suffix (``_X@8``), so the same API is recognized whatever
     symbol spelling the exporter kept. Total: an oversized integer or string
     folds to ``""`` (hence an ``OTHER`` site), so this never raises on hostile input.
@@ -68,13 +72,18 @@ def _base_name(name: object) -> str:
     text = text.strip()
     head, at, tail = text.rpartition("@")
     if at and head and tail.isdigit():
-        text = head
+        text = head.strip()
     text = text.lower()
     for _ in range(_MAX_PREFIX_PEELS):
         text = text.lstrip("_")
         for prefix in _DECORATION_PREFIXES:
             if text.startswith(prefix) and len(text) > len(prefix):
                 text = text[len(prefix):]
+                if prefix == "imp_":
+                    for infix in _IMP_INFIXES:
+                        if text.startswith(infix) and len(text) > len(infix):
+                            text = text[len(infix):]
+                            break
                 break
         else:
             break

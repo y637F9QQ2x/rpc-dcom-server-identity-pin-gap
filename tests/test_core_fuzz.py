@@ -141,7 +141,9 @@ def test_deeply_nested_site_values_are_bounded():
 
 _DECOR = ["", "__imp_", "__imp__", "imp_", "j_", "_", "RPCRT4!", "ole32.dll!", "@", "@8", "@12", "x"]
 _SERVICE_ATOMS = [None, True, 0, 10, 9, 16, -1, 0xFFFFFFFF, 10 ** 5000, "RPC_C_AUTHN_WINNT", "0xa", "0x",
-                  "winnt", "ntlm", "none", "", "1" * 5000, "A" * 20000, ["x"], {"k": 10}, 2.5]
+                  "winnt", "ntlm", "none", "", "1" * 5000, "A" * 20000, ["x"], {"k": 10}, 2.5,
+                  "default", "RPC_C_AUTHN_DEFAULT", "rpc-c-authn-winnt", "ntlmssp", "-10", 10.0,
+                  float("nan"), float("inf"), "10 (RPC_C_AUTHN_WINNT)", "0xffffffff"]
 
 
 def test_fuzz_decorated_callees_and_service_folders_never_raise():

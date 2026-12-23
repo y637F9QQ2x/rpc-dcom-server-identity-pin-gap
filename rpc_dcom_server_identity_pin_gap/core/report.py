@@ -120,8 +120,10 @@ def markdown_report(report: Report, title: str, *, include_pinned: bool = False)
     lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for row in shown:
         pin = "yes" if row.identity_pinned else "no"
-        # The last reason is the decisive one (the verdict step that settled the row).
-        reason = row.reasons[-1] if row.reasons else "-"
+        # The last reason is the decisive one (the verdict step that settled the row). When a supplied
+        # server identity was not counted as the pin, that cause leads the cell so it is not lost.
+        decisive = row.reasons[-1] if row.reasons else "-"
+        reason = f"{row.identity_note}; {decisive}" if row.identity_note else decisive
         lines.append(
             f"| {_escape(row.site_id or '-')} | {_escape(row.function or '-')} | {_escape(row.callee or '-')} "
             f"| {row.bind_kind.value} | {_VERDICT_LABEL[row.verdict]} | {row.score} | {row.level.name} | {pin} "
@@ -138,6 +140,8 @@ def plaintext_report(report: Report, title: str, *, include_pinned: bool = False
         lines.append("No server-identity pin gaps found.")
     for row in shown:
         header = f"{row.site_id or '?'} {row.callee or ''}".rstrip()
+        if row.function:
+            header = f"{header} in {row.function}"
         lines.append(f"{header}: {_VERDICT_LABEL[row.verdict]} (score {row.score}, {row.bind_kind.value})")
         for reason in row.reasons:
             lines.append(f"    - {reason}")

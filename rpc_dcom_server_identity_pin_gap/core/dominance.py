@@ -39,7 +39,15 @@ from .model import (
     SiteRow,
     Verdict,
 )
-from .qos import assess_rpc_pin, parse_authn_level, spn_verified_by_service
+from .qos import (
+    AUTHN_NONE,
+    SID_IGNORED_REASON,
+    SPN_IGNORED_REASON,
+    assess_rpc_pin,
+    parse_authn_level,
+    parse_authn_service,
+    spn_verified_by_service,
+)
 
 __all__ = ["analyze_module", "classify_site"]
 
@@ -62,8 +70,8 @@ _POLL_EVERY = 256
 
 _NO_SINK_REASON ="the binding reaches no privileged call or returned-handle use; informational only"
 
-_SPN_IGNORED_REASON = ("the server principal name is not counted as a pin: the authentication service "
-                       "(RPC_C_AUTHN_NONE or RPC_C_AUTHN_WINNT) does not verify the server")
+_SPN_DROPPED_REASON = ("the server_princ_name value is too long to read (over 4096 characters) and was "
+                       "ignored; it is not counted as a server-identity pin")
 
 
 def _require_mapping(value: Any, where: str) -> Mapping[str, Any]:
@@ -180,13 +188,15 @@ def _reach_gate(base: Verdict, reaches: Optional[bool], sink: str, reasons: List
 
 def _verdict_rpc(set_auth_info: bool, level: AuthnLevel, identity_pinned: bool,
                  reaches: Optional[bool], dominates: Optional[bool], sink: str,
-                 auth_known: bool) -> Tuple[Verdict, Tuple[str, ...]]:
+                 auth_known: bool, *, spn_ignored: bool = False, sid_ignored: bool = False,
+                 service_none: bool = False) -> Tuple[Verdict, Tuple[str, ...]]:
     if not auth_known:
         return Verdict.UNRESOLVED, (
             "no RpcBindingSetAuthInfo / RPC_SECURITY_QOS slice was supplied for this binding; "
             "pin status unresolved",
         )
-    assess = assess_rpc_pin(set_auth_info, level, identity_pinned)
+    assess = assess_rpc_pin(set_auth_info, level, identity_pinned, spn_ignored=spn_ignored,
+                            sid_ignored=sid_ignored, service_none=service_none)
     reasons = list(assess.reasons)
     if assess.channel is ChannelAuth.NONE:
         base = Verdict.PIN_GAP
@@ -249,14 +259,25 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
     site_id = bounded_text(item.get("site") or item.get("address") or item.get("label"), limits.max_name_len, where)
     function = bounded_text(item.get("function"), limits.max_name_len, where)
     kind = classify_callee(callee)
+    identity_note = ""
 
     level = parse_authn_level(item.get("authn_level"))
-    spn = fold_text(item.get("server_princ_name")).strip()
-    # Under RPC_C_AUTHN_NONE or RPC_C_AUTHN_WINNT (NTLM) the SPN is not verified (no mutual
-    # authentication), so only a RequiredServerSid counts as the pin there. The SPN is reported as
-    # ignored only when that changes the outcome (no SID pin alongside it).
-    sid_pinned = _sid_pinned(item.get("required_server_sid"))
-    spn_ignored = bool(spn) and not sid_pinned and not spn_verified_by_service(item.get("authn_service"))
+    raw_spn = item.get("server_princ_name")
+    spn = fold_text(raw_spn).strip()
+    # A non-empty scalar that folds to "" was too long to read: say so on the row rather than
+    # dropping it silently (the field stays total, so this never raises).
+    spn_dropped = not spn and ((isinstance(raw_spn, str) and bool(raw_spn.strip()))
+                               or (isinstance(raw_spn, int) and not isinstance(raw_spn, bool)))
+    # Under RPC_C_AUTHN_WINNT (NTLM) or RPC_C_AUTHN_DEFAULT (mapped to NTLM) the SPN is not verified
+    # (no mutual authentication), so only a RequiredServerSid counts as the pin there. Under
+    # RPC_C_AUTHN_NONE nothing is authenticated: neither an SPN nor a SID pins, and the channel is
+    # unauthenticated. The SPN is reported as ignored only when that changes the outcome.
+    service = item.get("authn_service")
+    service_none = parse_authn_service(service) == AUTHN_NONE
+    sid_named = _sid_pinned(item.get("required_server_sid"))
+    sid_ignored = sid_named and service_none
+    sid_pinned = sid_named and not service_none
+    spn_ignored = bool(spn) and not sid_pinned and not spn_verified_by_service(service)
     identity_pinned = sid_pinned or (bool(spn) and not spn_ignored)
     set_auth_info = _set_auth_info(item, level)
     attacker_reachable = _tri(item, "attacker_reachable")
@@ -270,9 +291,14 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
     auth_known = kind is BindKind.RPC_BINDING and any(key in item for key in _AUTH_KEYS)
     if kind is BindKind.RPC_BINDING:
         verdict, reasons = _verdict_rpc(set_auth_info, level, identity_pinned, reaches, dominates, sink,
-                                        auth_known)
-        if spn_ignored:  # a supplied server_princ_name always makes auth_known true
-            reasons = (_SPN_IGNORED_REASON,) + reasons
+                                        auth_known, spn_ignored=spn_ignored, sid_ignored=sid_ignored,
+                                        service_none=service_none)
+        if spn_dropped:  # a supplied server_princ_name always makes auth_known true
+            reasons = (_SPN_DROPPED_REASON,) + reasons
+        notes = [reason for reason in reasons
+                 if reason == _SPN_DROPPED_REASON or reason == SID_IGNORED_REASON
+                 or reason.startswith(SPN_IGNORED_REASON)]
+        identity_note = "; ".join(notes)
     elif kind is BindKind.DCOM_UNMARSHAL:
         verdict, reasons = _verdict_dcom(attacker_reachable, exporter_pinned, reaches, dominates, sink)
     else:
@@ -282,7 +308,7 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
     # The channel is a definitive unauthenticated verdict (NONE) only when an auth-info / QOS
     # slice was actually supplied; with no slice the channel is UNKNOWN, matching the UNRESOLVED
     # verdict rather than falsely claiming the binding is unauthenticated.
-    channel = assess_rpc_pin(set_auth_info, level, identity_pinned).channel \
+    channel = assess_rpc_pin(set_auth_info, level, identity_pinned, service_none=service_none).channel \
         if auth_known else ChannelAuth.UNKNOWN
 
     return SiteRow(
@@ -302,6 +328,7 @@ def classify_site(item: Mapping[str, Any], index: int, limits: Limits = DEFAULT_
         reaches_privileged=reaches,
         pin_dominates_sink=dominates,
         reasons=reasons,
+        identity_note=identity_note,
     )
 
 

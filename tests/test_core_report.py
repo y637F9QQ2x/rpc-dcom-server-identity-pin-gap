@@ -192,3 +192,23 @@ def test_json_export_shape_is_unchanged_by_the_markdown_columns():
     result = report_to_dict(analyze_module(MODULE))
     assert set(result) == {"module", "sites_seen", "sites_analyzed", "truncated", "warnings", "counts",
                            "gap_sites", "rows"}
+
+
+def test_markdown_reason_shows_why_a_supplied_identity_was_not_counted():
+    data = {"sites": [{"site": "0x10", "callee": "RpcBindingFromStringBindingW", "authn_level": 6,
+                       "authn_service": "RPC_C_AUTHN_WINNT", "server_princ_name": "host/x",
+                       "pin_dominates_sink": True, "reaches_privileged": True}]}
+    report = analyze_module(data)
+    row = report.rows[0]
+    md = markdown_report(report, "T")
+    line = [entry for entry in md.splitlines() if entry.startswith("| 0x10 ")][0]
+    assert "the server principal name is not counted as a pin" in line
+    assert line.rstrip().endswith(f"| {row.identity_note}; {row.reasons[-1]} |")
+
+
+def test_plaintext_names_the_containing_function():
+    text = plaintext_report(analyze_module(MODULE), "Title")
+    assert "0x1200 RpcBindingFromStringBinding in DeployPackage: PIN GAP" in text
+    unnamed = plaintext_report(analyze_module({"sites": [{"site": "0x9", "callee": "RpcBindingCreate",
+                                                          "set_auth_info": False}]}), "T")
+    assert "0x9 RpcBindingCreate: " in unnamed and " in " not in unnamed.splitlines()[2]
