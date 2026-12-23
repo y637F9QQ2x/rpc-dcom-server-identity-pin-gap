@@ -442,7 +442,7 @@ def test_ntlm_spn_on_a_dcom_row_only_changes_the_identity_flag():
 
 # --- RPC_C_AUTHN_DEFAULT, RPC_C_AUTHN_NONE and the identity reasons ---------
 
-@pytest.mark.parametrize("service", ["default", "RPC_C_AUTHN_DEFAULT", 0xFFFFFFFF, -1, "0xffffffff",
+@pytest.mark.parametrize("service", ["default", "RPC_C_AUTHN_DEFAULT", 0xFFFFFFFF, -1, "-1", "0xffffffff",
                                      "rpc-c-authn-winnt", "RpcCAuthnWinnt", "ntlmssp", 10.0,
                                      "10 (RPC_C_AUTHN_WINNT)"])
 def test_spn_only_pin_under_default_or_ntlm_spellings_is_a_gap(service):

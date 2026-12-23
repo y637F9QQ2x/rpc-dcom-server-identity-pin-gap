@@ -81,7 +81,7 @@ from rpc_dcom_server_identity_pin_gap.core.qos import spn_verified_by_service  #
     0, 10, "RPC_C_AUTHN_WINNT", "rpc_c_authn_none", "winnt", "NTLM", "none", "10", "0", "0xa", "0x0",
     " RPC_C_AUTHN_WINNT ",
     # RPC_C_AUTHN_DEFAULT is mapped to RPC_C_AUTHN_WINNT (NTLM) by the runtime.
-    0xFFFFFFFF, -1, "RPC_C_AUTHN_DEFAULT", "default", "0xffffffff", "0xFFFFFFFF", "4294967295",
+    0xFFFFFFFF, -1, "-1", " -1 ", "RPC_C_AUTHN_DEFAULT", "default", "0xffffffff", "0xFFFFFFFF", "4294967295",
     # Separator, case and alias spellings of the same constants.
     "rpc-c-authn-winnt", "RpcCAuthnWinnt", "RPC C AUTHN WINNT", "ntlmssp", "NTLMSSP", "Rpc-C-Authn-Default",
     # Integral floats and annotated values.
@@ -115,7 +115,8 @@ from rpc_dcom_server_identity_pin_gap.core.qos import (  # noqa: E402
 
 
 @pytest.mark.parametrize("value, expected", [
-    (-1, AUTHN_DEFAULT), (0xFFFFFFFF, AUTHN_DEFAULT), ("RPC_C_AUTHN_DEFAULT", AUTHN_DEFAULT),
+    (-1, AUTHN_DEFAULT), ("-1", AUTHN_DEFAULT), (" -1 ", AUTHN_DEFAULT), ("-2", None), ("-1x", None),
+    (0xFFFFFFFF, AUTHN_DEFAULT), ("RPC_C_AUTHN_DEFAULT", AUTHN_DEFAULT),
     ("0xffffffff", AUTHN_DEFAULT), (10.0, 10), ("ntlmssp", 10), ("rpc-c-authn-none", 0),
     ("10 (RPC_C_AUTHN_WINNT)", 10), ("RPC_C_AUTHN_NONE (0)", 0), ("16", 16), ("0x10", 16), (9, 9),
     ("RPC_C_AUTHN_GSS_NEGOTIATE", None), ("-10", None), ("+10", None), (-10, None), (2.5, None),

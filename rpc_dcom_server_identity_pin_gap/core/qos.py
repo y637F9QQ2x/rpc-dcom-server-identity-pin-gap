@@ -116,7 +116,8 @@ _SERVICE_NAME = re.compile(r"[a-z][a-z0-9_\- ]*")
 def parse_authn_service(value: Any) -> Optional[int]:
     """Fold a supplied ``authn_service`` fact to its ``RPC_C_AUTHN_*`` value, or None.
 
-    Accepts an SDK integer (``-1`` is read as ``RPC_C_AUTHN_DEFAULT``), an
+    Accepts an SDK integer (``-1``, and the exact string ``"-1"``, is read as
+    ``RPC_C_AUTHN_DEFAULT``), an
     integral float, a decimal or ``0x`` hex string, a constant name in any
     separator or case spelling (``RPC_C_AUTHN_WINNT``, ``rpc-c-authn-winnt``,
     ``RpcCAuthnWinnt``) or a short token (``winnt``, ``ntlm``, ``ntlmssp``,
@@ -138,6 +139,9 @@ def parse_authn_service(value: Any) -> Optional[int]:
     text = fold_text(value).strip().lower()
     if not text or len(text) > _MAX_SERVICE_TEXT:
         return None
+    if text == "-1":
+        # The signed spelling of RPC_C_AUTHN_DEFAULT, read like the integer -1.
+        return AUTHN_DEFAULT
     number = _SERVICE_NUMBER.match(text)
     if number is not None:
         digits = number.group(1)
