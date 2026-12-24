@@ -10,14 +10,15 @@ correlates three facts that an exporter or script supplies from its Binary Ninja
 analysis (in the JSON format documented under Input format), and emits one
 named verdict:
 
-1. the binding family: an RPC client binding (`RpcBindingFromStringBinding`,
-   `RpcStringBindingCompose`, `RpcBindingCreate`) or a DCOM unmarshal
-   (`CoUnmarshalInterface`, `CoGetInstanceFromIStorage`, `CoGetObject`), as
-   opposed to an ordinary in-process call;
+1. the binding family: an RPC client binding (for example
+   `RpcBindingFromStringBinding`, `RpcStringBindingCompose` or
+   `RpcBindingCreate`) or a DCOM unmarshal (for example `CoUnmarshalInterface`,
+   `CoGetInstanceFromIStorage` or `CoGetObject`), as opposed to an ordinary
+   in-process call (Limitations lists every recognized API);
 2. the server-identity pin from the authentication-info and `RPC_SECURITY_QOS`
    argument slice: the requested authentication level, and whether the QOS names
    the expected server (a `RequiredServerSid` or a concrete SPN), or, for DCOM,
-   whether the exporter / launch identity is pinned instead of trusting a wire
+   whether the exporter or launch identity is pinned instead of trusting a wire
    OBJREF; and
 3. guard dominance and reach: whether the pin, when present, dominates the
    privileged call or returned-handle use, and whether the unpinned path reaches
@@ -31,9 +32,9 @@ authentication, and the runtime may upgrade a low requested level, so the
 verdict keys on the absence of a server-identity pin rather than on an exact
 requested level.
 
-The analysis is detection only. It names a missing check and emits no exploit,
-coercion request or connection. It parses no bytes: it consumes the analysis
-data the caller supplies, so it runs offline on any platform.
+The analysis is detection only: it names a missing check and emits no exploit,
+coercion request or connection. Because it reads only the supplied facts and
+never the binary's bytes, it runs offline on any platform.
 
 ## Installation
 
@@ -49,7 +50,7 @@ standard library.
 
 ## Input format
 
-The plugin consumes one client module as a JSON object. Any exporter or script
+The plugin reads one client module as a JSON object. Any exporter or script
 that supplies these facts from a Binary Ninja analysis can produce it:
 
 ```json
@@ -73,8 +74,8 @@ that supplies these facts from a Binary Ninja analysis can produce it:
 ```
 
 Every field except `callee` is optional. For an RPC binding, when no auth-info
-or QOS fields are supplied at all the site is reported `unresolved` rather than
-guessed. For a DCOM unmarshal, `attacker_reachable: false` marks a trusted or
+or QOS fields are supplied at all the site is reported `unresolved`. For a DCOM
+unmarshal, `attacker_reachable: false` marks a trusted or
 in-process source and is reported `not-applicable`; `exporter_pinned: true`
 marks a pinned exporter. A `privileged_sink` name implies `reaches_privileged`
 when the latter is absent. A recognizable `authn_level` implies `set_auth_info`
@@ -82,7 +83,7 @@ when the latter is absent or `null` (only a SetAuthInfo call sets a level).
 `required_server_sid` may be a flag or the SID string itself (`S-1-...`). A
 tri-state flag (`attacker_reachable`, `reaches_privileged`,
 `pin_dominates_sink`) given as `null` or an unrecognized value such as
-`"unknown"` is treated as absent (unknown), not as `false`.
+`"unknown"` is treated as unknown, exactly like an absent flag.
 
 `callee` may be the plain API name or the spelling Binary Ninja shows for an
 import or thunk: a module prefix (`RPCRT4!RpcBindingFromStringBindingW`), an
@@ -111,23 +112,27 @@ Run the commands from the `Plugins > Server Identity Pin Gap` menu:
 - `Plugins > Server Identity Pin Gap > Analyze Module for Server-Identity Pin Gaps...`
   loads an exported module analysis JSON file and shows the pin-gap report.
 - `Plugins > Server Identity Pin Gap > Analyze Server-Identity Pin Gaps from View Metadata`
-  analyzes analysis data stored in this view's metadata (under
-  `rpc_dcom_server_identity_pin_gap.module`), which an exporter or script can
-  write. When the key is present but unreadable (not valid JSON or not a JSON
-  object) the reason is logged at warn level.
+  reads the module analysis that an exporter or script stored in this view's
+  metadata under `rpc_dcom_server_identity_pin_gap.module` and shows the
+  pin-gap report. When the key is present but unreadable (not valid JSON or not
+  a JSON object) the reason is logged at warn level.
 - `Plugins > Server Identity Pin Gap > Export Server-Identity Pin Gap Report...`
   loads an analysis JSON file and writes the full report as JSON.
 - `Plugins > Server Identity Pin Gap > Export Server-Identity Pin Gap Report from View Metadata...`
   writes the full report as JSON for the analysis data stored in this view's
   metadata.
 
-Each report ranks gaps first. The Markdown and JSON reports give, per call site,
-the containing function, the verdict, a score, the binding family, the
-authentication level, whether the server identity is pinned, the reachable
-privileged sink, and the decisive reason (in Markdown, preceded by the reason a
-supplied server identity was not counted, when that applies). The plain-text
-view lists each call site with its containing function, verdict, score, binding
-family and every reason.
+The report window lists call sites by score, highest first, and hides
+`pinned`, `no-sink` and `not-applicable` sites unless
+`rpc_dcom_server_identity_pin_gap.includePinnedSites` is on. Its Markdown table
+gives, per call site, the containing function, the callee, the verdict, a
+score, the binding family, the authentication level, whether the server
+identity is pinned, the privileged sink, and the decisive reason, preceded by
+the reason a supplied server identity was not counted when that applies. The
+plain-text view lists each shown call site with its containing function,
+verdict, score, binding family and every reason. The JSON export keeps every
+call site in input order, with its index, all of the fields above and every
+reason, and adds per-verdict counts.
 
 ### Verdicts
 
@@ -135,9 +140,9 @@ family and every reason.
 | --- | --- |
 | `pin-gap` | an attacker-reachable binding/unmarshal reaches a privileged sink with no server-identity pin on the dominating path |
 | `likely-pin-gap` | the same, but the reach or the attacker-reachability is unconfirmed; also emitted when a pin is present but whether it dominates the privileged call was not supplied |
-| `weak-pin` | the server identity is named, but the channel is below PKT_INTEGRITY or unresolved |
-| `unresolved` | an RPC binding with no auth-info / QOS slice supplied |
-| `pinned` | RPC: the server identity is pinned at PKT_INTEGRITY or higher and dominates the call; DCOM: the exporter/launch identity is pinned and dominates the use |
+| `weak-pin` | the server identity is named, but the channel is below `PKT_INTEGRITY` or unresolved |
+| `unresolved` | an RPC binding with no auth-info/QOS slice supplied |
+| `pinned` | RPC: the server identity is pinned at `PKT_INTEGRITY` or higher and dominates the call; DCOM: the exporter/launch identity is pinned and dominates the use |
 | `no-sink` | a binding/unmarshal that reaches no privileged call or returned-handle use |
 | `not-applicable` | the callee is not a client binding/unmarshal, or the unmarshal source is trusted |
 
@@ -154,22 +159,28 @@ Settings live under `Settings > Server Identity Pin Gap`:
 
 - The quality of a row depends on the accuracy of the supplied analysis: the
   binding/unmarshal callee, the auth-info/QOS backward slice, the reach to a
-  privileged sink, and the guard dominance are all taken as given. The plugin
-  composes those facts, it does not recover them from the binary.
-- The requested authentication level can under-report: the RPC runtime may
-  upgrade a level, so a `weak-pin` may be stronger at run time. The plugin keys
-  the hard gap on the absence of a server-identity pin, not on the level alone.
-- The binding table covers the common RPC binding and COM/DCOM unmarshal APIs;
-  an unrecognized callee is reported `not-applicable`.
-- Whether a DCOM unmarshal source is attacker-reachable, and whether a pin
-  dominates the privileged use, are the hard inputs to get right; when they are
-  absent the plugin reports `likely-pin-gap` rather than guessing a hard gap.
+  privileged sink, and the guard dominance are all taken as given.
+- The requested authentication level can understate the level used at run time,
+  because the RPC runtime may upgrade it, so a site reported `weak-pin` may be
+  stronger than reported.
+- The binding table recognizes the RPC binders `RpcBindingFromStringBinding`,
+  `RpcBindingFromStringBindingEx`, `RpcStringBindingCompose` and
+  `RpcBindingCreate`, and the DCOM unmarshal calls `CoUnmarshalInterface`,
+  `CoGetInstanceFromIStorage`, `CoGetInstanceFromFile`, `CoGetObject` and
+  `CoGetInterfaceAndReleaseStream`, with their A, W and Ex variants.
+  `CoMarshalInterThreadInterfaceInStream` is the marshal side and is not
+  counted. Any other callee is reported `not-applicable`.
+- An unpinned DCOM unmarshal without `attacker_reachable`, and a site whose pin
+  would otherwise make it `pinned` but which has no `pin_dominates_sink`, are
+  reported `likely-pin-gap` (or `no-sink` when `reaches_privileged` is
+  `false`).
 - Input size is capped. At most 65536 sites per module are analyzed; a longer
   list is truncated, and the report says so ("at least N sites") and logs it at
   warn level. A text field (callee, site, function, module, sink) longer than
   4096 characters is rejected as malformed input and the analysis stops with an
-  error. A `server_princ_name` longer than 4096 characters is not rejected but
-  ignored: it does not count as a pin, and the row's reasons say so. An analysis JSON file larger than 16 MiB is not read.
+  error. A `server_princ_name` longer than 4096 characters is ignored: it does
+  not count as a pin, the analysis continues, and the row's reasons say so. An
+  analysis JSON file larger than 16 MiB is not read.
 
 ## Prior art
 
@@ -223,11 +234,11 @@ Opt-in environment variables for the tests:
 | Variable | Effect |
 | --- | --- |
 | `BN_INSTALL_DIR` | path to a Binary Ninja installation, so `tests/test_api_conformance.py` can check the API surface instead of skipping |
-| `RPC_DCOM_SERVER_IDENTITY_PIN_GAP_PERF` | gate for opt-in wall-clock timing checks; the default suite ships none, and any added later must sit behind this variable so shared CI runners never fail on timing |
+| `RPC_DCOM_SERVER_IDENTITY_PIN_GAP_PERF` | enables wall-clock timing assertions; the current tests contain none, so setting it changes nothing |
 
 ## License
 
-MIT. Third-party material kept in this repository, each under its own notice:
+Third-party material in this repository, each under its own notice:
 
 - `.github/workflows/release.yml` is copied unmodified from the Binary Ninja
   sample plugin (`Vector35/sample_plugin`, MIT); see `.github/PROVENANCE.md`.
