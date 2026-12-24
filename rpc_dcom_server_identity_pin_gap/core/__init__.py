@@ -1,7 +1,7 @@
 """Pure-Python core of Server Identity Pin Gap (no Binary Ninja, no I/O, stdlib only).
 
-The public surface is :func:`audit_server_pinning` (the orchestrator entry
-point) and :func:`analyze_module` (which returns the structured
+The public surface is :func:`audit_server_pinning` (the entry point that
+bn-orchestrator-mcp calls) and :func:`analyze_module` (which returns the structured
 :class:`~rpc_dcom_server_identity_pin_gap.core.model.Report`).
 """
 

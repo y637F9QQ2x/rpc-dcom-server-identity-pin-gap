@@ -126,7 +126,7 @@ def test_oversize_scalar_fields_raise_parse_error_not_valueerror(data):
 
 
 def test_oversize_int_with_raised_name_len_limit_raises_parse_error():
-    # Scenario from the audit: a caller that raises max_name_len past the int-to-str cap must
+    # A caller that raises max_name_len past the int-to-str cap must
     # still get a ParseError, not an escaping ValueError, for an oversize structural field.
     from rpc_dcom_server_identity_pin_gap.core.model import Limits
 

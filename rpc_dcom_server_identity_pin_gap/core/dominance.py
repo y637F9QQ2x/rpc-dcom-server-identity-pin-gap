@@ -1,8 +1,7 @@
 """Compose binding family, pin assessment and guard dominance into a pin-gap verdict.
 
-This is the higher-order analysis the plugin adds over the generic dataflow
-primitives an exporter already computes. For every call site it correlates
-three facts the caller supplies, and emits one named server-identity pin-gap row
+For every call site this module correlates three facts the caller supplies,
+and emits one named server-identity pin-gap row
 (:class:`~.model.SiteRow`):
 
 * the binding family (:mod:`.bindsites`): an RPC client binding, a DCOM
@@ -15,10 +14,8 @@ three facts the caller supplies, and emits one named server-identity pin-gap row
   privileged call or returned-handle use, and whether the (unpinned) path
   reaches a privileged sink at all.
 
-The composition, and the client-side server-identity-pin-gap verdict it
-produces, is the research artifact; the three inputs are facts the caller
-supplies. The analysis is detection only: it names a missing check and emits no
-exploit, coercion request or connection.
+The analysis is detection only: it names a missing check and emits no exploit,
+coercion request or connection.
 """
 
 from __future__ import annotations
